@@ -296,7 +296,9 @@ export const openApiSpec = {
         },
         responses: {
           '200': { description: 'Stock adjusted' },
+          '400': { description: 'Validation error' },
           '403': { description: 'Forbidden for VIEWER' },
+          '404': { description: 'Product not found' },
           '409': { description: 'Resulting stock would be negative' },
         },
       },
