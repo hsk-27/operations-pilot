@@ -394,8 +394,14 @@ export function ExtractionsPage() {
                         active?.id === item.id ? 'bg-slate-50' : ''
                       }`}
                     >
-                      <td className="px-4 py-2.5 font-mono font-semibold text-slate-900">
-                        {item.invoiceNumber}
+                      <td className="px-4 py-2.5">
+                        <button
+                          type="button"
+                          onClick={() => setActive(item)}
+                          className="font-mono font-semibold text-slate-900 underline-offset-2 hover:underline focus:underline focus:outline-none"
+                        >
+                          {item.invoiceNumber}
+                        </button>
                       </td>
                       <td className="px-4 py-2.5 text-slate-700">{item.vendor}</td>
                       <td className="px-4 py-2.5 font-mono">{item.lineItems.length}</td>
