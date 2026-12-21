@@ -14,6 +14,7 @@ import type {
 } from '../validators/order.validator.js';
 
 const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+const MAX_PG_INT4 = 2_147_483_647;
 
 export const ALLOWED_ORDER_TRANSITIONS: Record<OrderStatus, readonly OrderStatus[]> = {
   [OrderStatus.PENDING]: [OrderStatus.CONFIRMED, OrderStatus.CANCELLED],
@@ -203,6 +204,13 @@ export const orderService = {
           await productRepository.decrementStock(tx, locked.id, quantity);
 
           const lineTotalCents = locked.unitPriceCents * quantity;
+          if (lineTotalCents > MAX_PG_INT4 || totalCents + lineTotalCents > MAX_PG_INT4) {
+            throw new AppError(
+              400,
+              'BAD_REQUEST',
+              'Order total exceeds the maximum supported amount ($21,474,836.47)',
+            );
+          }
           totalCents += lineTotalCents;
 
           orderItemCreates.push({
@@ -282,8 +290,8 @@ export const orderService = {
   async updateStatus(orderId: string, input: UpdateOrderStatusInput, actor: AuthUser) {
     return prisma.$transaction(
       async (tx) => {
-        // Lock the Order row itself so two simultaneous status updates (e.g. two
-        // cancel clicks) cannot double-restore stock.
+        // Global lock hierarchy: lock Order row before Product rows (sorted by
+        // sku ASC) so concurrent status updates and checkouts stay deadlock-free.
         const lockedOrders = await tx.$queryRaw<
           Array<{ id: string; orderNumber: string; status: OrderStatus }>
         >`
