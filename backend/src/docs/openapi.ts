@@ -59,7 +59,7 @@ export const openApiSpec = {
         type: 'object',
         properties: {
           id: { type: 'string', format: 'uuid' },
-          orderNumber: { type: 'string', example: 'OP-20261221-A1B2C3' },
+          orderNumber: { type: 'string', example: 'OP-20261221-A1B2C3D4' },
           userId: { type: 'string', format: 'uuid' },
           status: { type: 'string', enum: ['PENDING', 'CONFIRMED', 'FULFILLED', 'CANCELLED'] },
           totalCents: { type: 'integer', example: 8500 },

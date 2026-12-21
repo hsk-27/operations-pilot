@@ -601,7 +601,7 @@ async function runMockAssistantLoop(
     lower.includes('inventory') ||
     lower.includes('sku') ||
     lower.includes('reorder');
-  const orderNumberMatch = /\b(OP-\d{8}-[A-Z0-9]{6})\b/i.exec(message);
+  const orderNumberMatch = /\b(OP-\d{8}-[A-Z0-9]{6,8})\b/i.exec(message);
   const wantsOrder = Boolean(orderNumberMatch) || lower.includes('order');
   const wantsAudit =
     lower.includes('audit') || lower.includes('log') || lower.includes('activity');

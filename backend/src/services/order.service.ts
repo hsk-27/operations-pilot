@@ -24,7 +24,7 @@ export const ALLOWED_ORDER_TRANSITIONS: Record<OrderStatus, readonly OrderStatus
 
 function generateOrderNumber(): string {
   const datePart = new Date().toISOString().slice(0, 10).replaceAll('-', '');
-  const randomPart = crypto.randomBytes(3).toString('hex').toUpperCase();
+  const randomPart = crypto.randomBytes(4).toString('hex').toUpperCase();
   return `OP-${datePart}-${randomPart}`;
 }
 
