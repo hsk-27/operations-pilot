@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { ApiError } from '../lib/api';
 import { ErrorBanner } from '../components/StateViews';
@@ -11,15 +11,20 @@ const DEMO_ACCOUNTS = [
 ] as const;
 
 export function LoginPage() {
-  const { login } = useAuth();
+  const { login, user, loading } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const from = (location.state as { from?: string } | null)?.from ?? '/inventory';
+  const rawFrom = (location.state as { from?: string } | null)?.from;
+  const from = rawFrom && rawFrom.startsWith('/') && !rawFrom.startsWith('//') ? rawFrom : '/inventory';
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<{ code?: string; message: string } | null>(null);
+
+  if (!loading && user) {
+    return <Navigate to={from} replace />;
+  }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();

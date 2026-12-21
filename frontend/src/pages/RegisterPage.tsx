@@ -1,11 +1,11 @@
 import { useState, type FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { ApiError } from '../lib/api';
 import { ErrorBanner } from '../components/StateViews';
 
 export function RegisterPage() {
-  const { register } = useAuth();
+  const { register, user, loading } = useAuth();
   const navigate = useNavigate();
 
   const [name, setName] = useState('');
@@ -17,6 +17,10 @@ export function RegisterPage() {
     message: string;
     details?: unknown;
   } | null>(null);
+
+  if (!loading && user) {
+    return <Navigate to="/inventory" replace />;
+  }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
