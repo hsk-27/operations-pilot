@@ -298,7 +298,7 @@ export function ExtractionsPage() {
                   </div>
                 </div>
                 <div>
-                    <div className="text-slate-500">Model</div>
+                  <div className="text-slate-500">Model</div>
                   <div className="mt-0.5 font-mono text-slate-700">{active.modelName}</div>
                 </div>
                 <div className="col-span-2 border-t border-slate-200 pt-2 text-[11px] text-slate-500">
