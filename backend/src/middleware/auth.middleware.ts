@@ -15,13 +15,10 @@ export async function authenticate(
   next: NextFunction,
 ): Promise<void> {
   const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    throw new AppError(401, 'UNAUTHORIZED', 'Missing or invalid Authorization header');
-  }
-
-  const token = authHeader.slice('Bearer '.length).trim();
+  const bearerMatch = authHeader ? /^Bearer\s+(.+)$/i.exec(authHeader) : null;
+  const token = bearerMatch?.[1]?.trim();
   if (!token) {
-    throw new AppError(401, 'UNAUTHORIZED', 'Bearer token is empty');
+    throw new AppError(401, 'UNAUTHORIZED', 'Missing or invalid Authorization header');
   }
 
   const payload = verifyAccessToken(token);
