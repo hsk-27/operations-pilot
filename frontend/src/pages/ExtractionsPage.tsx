@@ -199,6 +199,11 @@ export function ExtractionsPage() {
               placeholder="Paste raw invoice or PO text..."
               className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 font-mono text-xs text-slate-900 outline-none focus:border-slate-900 disabled:bg-slate-100 disabled:text-slate-400"
             />
+            {selectedFile ? (
+              <p className="mt-1 text-[11px] text-slate-500">
+                Using uploaded file — clear it above to edit pasted text.
+              </p>
+            ) : null}
           </div>
 
           <button
