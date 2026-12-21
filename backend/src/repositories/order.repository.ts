@@ -47,7 +47,7 @@ export const orderRepository = {
       prisma.order.findMany({
         where,
         include: orderInclude,
-        orderBy: { createdAt: 'desc' },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         skip: (page - 1) * pageSize,
         take: pageSize,
       }),

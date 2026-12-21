@@ -69,7 +69,7 @@ export const extractionRepository = {
       prisma.documentExtraction.findMany({
         where,
         select: extractionSelect,
-        orderBy: { createdAt: 'desc' },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         skip: (params.page - 1) * params.pageSize,
         take: params.pageSize,
       }),
