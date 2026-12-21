@@ -6,6 +6,9 @@ import { AppError } from '../src/lib/errors.js';
 import { buildMockExtractionJson } from '../src/services/ai.service.js';
 import { ALLOWED_ORDER_TRANSITIONS } from '../src/services/order.service.js';
 import { extractTextFromUpload } from '../src/services/pdf.service.js';
+import { createRateLimiter } from '../src/middleware/rateLimit.middleware.js';
+import { env } from '../src/config/env.js';
+import type { Request, Response } from 'express';
 import { createProductSchema } from '../src/validators/product.validator.js';
 import {
   createOrderSchema,
@@ -128,5 +131,38 @@ describe('Unit Tests (No Database Required)', () => {
       statusCode: 400,
       code: 'BAD_REQUEST',
     });
+  });
+
+  it('createRateLimiter enforces sliding window limit outside NODE_ENV=test', () => {
+    const mutableEnv = env as { NODE_ENV: 'development' | 'test' | 'production' };
+    const originalEnv = mutableEnv.NODE_ENV;
+    mutableEnv.NODE_ENV = 'development';
+
+    try {
+      const limiter = createRateLimiter({ windowMs: 60_000, maxRequests: 2, keyPrefix: 'unit' });
+      const headers = new Map<string, string>();
+      const req = { ip: '127.0.0.99', socket: { remoteAddress: '127.0.0.99' } } as Request;
+      const res = {
+        setHeader(name: string, value: string) {
+          headers.set(name, value);
+          return this;
+        },
+      } as unknown as Response;
+
+      let nextCalls = 0;
+      const next = () => {
+        nextCalls += 1;
+      };
+
+      limiter(req, res, next);
+      limiter(req, res, next);
+      expect(nextCalls).toBe(2);
+
+      expect(() => limiter(req, res, next)).toThrow(AppError);
+      expect(headers.get('RateLimit-Remaining')).toBe('0');
+      expect(Number(headers.get('Retry-After'))).toBeGreaterThanOrEqual(1);
+    } finally {
+      mutableEnv.NODE_ENV = originalEnv;
+    }
   });
 });

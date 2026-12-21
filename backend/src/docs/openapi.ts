@@ -168,6 +168,7 @@ export const openApiSpec = {
         responses: {
           '200': { description: 'Authenticated' },
           '401': { description: 'Invalid credentials' },
+          '429': { description: 'Rate limit exceeded' },
         },
       },
     },

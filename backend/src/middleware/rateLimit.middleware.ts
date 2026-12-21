@@ -17,12 +17,12 @@ export interface RateLimitOptions {
  * Suitable for single-instance APIs; swap the Map for Redis in multi-replica deployments.
  * Skipped automatically when NODE_ENV=test so integration suites remain deterministic.
  */
+const MAX_BUCKETS = 10_000;
+
 export function createRateLimiter(options: RateLimitOptions): RequestHandler {
   const buckets = new Map<string, RateLimitBucket>();
 
-  // Periodically evict stale buckets so memory stays bounded.
-  const cleanupTimer = setInterval(() => {
-    const cutoff = Date.now() - options.windowMs;
+  function pruneExpired(cutoff: number): void {
     for (const [key, bucket] of buckets) {
       const recent = bucket.hits.filter((ts) => ts > cutoff);
       if (recent.length === 0) {
@@ -31,6 +31,11 @@ export function createRateLimiter(options: RateLimitOptions): RequestHandler {
         bucket.hits = recent;
       }
     }
+  }
+
+  // Periodically evict stale buckets so memory stays bounded.
+  const cleanupTimer = setInterval(() => {
+    pruneExpired(Date.now() - options.windowMs);
   }, Math.max(options.windowMs, 60_000));
   cleanupTimer.unref();
 
@@ -44,6 +49,16 @@ export function createRateLimiter(options: RateLimitOptions): RequestHandler {
     const cutoff = now - options.windowMs;
     const ip = req.ip ?? req.socket.remoteAddress ?? 'unknown';
     const bucketKey = `${options.keyPrefix}:${ip}`;
+
+    if (!buckets.has(bucketKey) && buckets.size >= MAX_BUCKETS) {
+      pruneExpired(cutoff);
+      if (buckets.size >= MAX_BUCKETS) {
+        const oldestKey = buckets.keys().next().value;
+        if (oldestKey !== undefined) {
+          buckets.delete(oldestKey);
+        }
+      }
+    }
 
     const existing = buckets.get(bucketKey);
     const hits = existing ? existing.hits.filter((ts) => ts > cutoff) : [];
