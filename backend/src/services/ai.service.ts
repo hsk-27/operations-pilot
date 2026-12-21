@@ -544,9 +544,12 @@ export const aiService = {
         return;
       }
 
-      if (turn.modelContent) {
-        contents.push(turn.modelContent);
-      }
+      contents.push(
+        turn.modelContent ?? {
+          role: 'model',
+          parts: turn.functionCalls.map((fc) => ({ functionCall: fc })),
+        },
+      );
 
       const responseParts: Array<{
         functionResponse: { name: string; response: Record<string, unknown> };
