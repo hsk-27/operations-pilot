@@ -54,6 +54,7 @@ describe('AI Document Extraction & Ops Assistant SSE', () => {
     ).toBe(true);
 
     expect(await prisma.documentExtraction.count()).toBe(1);
+    expect(await prisma.auditLog.count({ where: { action: 'DOCUMENT_EXTRACTED' } })).toBe(1);
   });
 
   it('rejects malformed Gemini JSON output via Zod validation and does not persist it', async () => {
@@ -82,6 +83,7 @@ describe('AI Document Extraction & Ops Assistant SSE', () => {
     expect(res.body.error.code).toBe('AI_INVALID_OUTPUT');
     expect(Array.isArray(res.body.error.details)).toBe(true);
     expect(await prisma.documentExtraction.count()).toBe(0);
+    expect(await prisma.auditLog.count({ where: { action: 'DOCUMENT_EXTRACTED' } })).toBe(0);
   });
 
   it('streams SSE events from ops-assistant and enforces RBAC on audit log tool', async () => {

@@ -433,6 +433,7 @@ export const openApiSpec = {
         responses: {
           '201': { description: 'Validated extraction persisted' },
           '400': { description: 'Invalid input or unsupported file' },
+          '429': { description: 'Rate limit exceeded' },
           '502': { description: 'AI output failed Zod validation or upstream error' },
         },
       },

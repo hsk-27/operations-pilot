@@ -1,3 +1,4 @@
+import { prisma } from '../lib/prisma.js';
 import { Prisma, Role } from '@prisma/client';
 import { Type, type Content, type FunctionDeclaration } from '@google/genai';
 import { env } from '../config/env.js';
@@ -405,33 +406,43 @@ export const aiService = {
     const finalOutput = appendDeterministicFlags(validated.data);
     const modelName = isMock ? 'mock-deterministic-v1' : env.GEMINI_MODEL;
 
-    const record = await extractionRepository.create({
-      createdById: actor.id,
-      fileName: params.fileName,
-      mimeType: params.mimeType,
-      sourceText: params.sourceText,
-      vendor: finalOutput.vendor,
-      invoiceNumber: finalOutput.invoiceNumber,
-      lineItems: finalOutput.lineItems as Prisma.InputJsonValue,
-      totalAmount: new Prisma.Decimal(finalOutput.totalAmount.toFixed(2)),
-      flags: finalOutput.flags,
-      modelName,
-      isMock,
-    });
+    const record = await prisma.$transaction(async (tx) => {
+      const created = await extractionRepository.create(
+        {
+          createdById: actor.id,
+          fileName: params.fileName,
+          mimeType: params.mimeType,
+          sourceText: params.sourceText,
+          vendor: finalOutput.vendor,
+          invoiceNumber: finalOutput.invoiceNumber,
+          lineItems: finalOutput.lineItems as Prisma.InputJsonValue,
+          totalAmount: new Prisma.Decimal(finalOutput.totalAmount.toFixed(2)),
+          flags: finalOutput.flags,
+          modelName,
+          isMock,
+        },
+        tx,
+      );
 
-    await auditRepository.create({
-      actorId: actor.id,
-      actorEmail: actor.email,
-      action: 'DOCUMENT_EXTRACTED',
-      entityType: 'DocumentExtraction',
-      entityId: record.id,
-      metadata: {
-        vendor: record.vendor,
-        invoiceNumber: record.invoiceNumber,
-        lineItemCount: finalOutput.lineItems.length,
-        totalAmount: finalOutput.totalAmount,
-        isMock,
-      },
+      await auditRepository.create(
+        {
+          actorId: actor.id,
+          actorEmail: actor.email,
+          action: 'DOCUMENT_EXTRACTED',
+          entityType: 'DocumentExtraction',
+          entityId: created.id,
+          metadata: {
+            vendor: created.vendor,
+            invoiceNumber: created.invoiceNumber,
+            lineItemCount: finalOutput.lineItems.length,
+            totalAmount: finalOutput.totalAmount,
+            isMock,
+          },
+        },
+        tx,
+      );
+
+      return created;
     });
 
     return {
