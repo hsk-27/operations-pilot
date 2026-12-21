@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { AlertTriangle, FileScan, UploadCloud } from 'lucide-react';
 import { ApiError, apiFetch } from '../lib/api';
 import { formatDateTime, formatDollars } from '../lib/format';
-import type { DocumentExtraction, ExtractionsListResponse } from '../types/api';
+import type { DocumentExtraction, ExtractionsListResponse, Pagination } from '../types/api';
 import { Badge } from '../components/Badge';
 import { EmptyState, ErrorBanner, LoadingState } from '../components/StateViews';
 
@@ -25,6 +25,8 @@ export function ExtractionsPage() {
   const [viewMode, setViewMode] = useState<'structured' | 'json' | 'source'>('structured');
 
   const [history, setHistory] = useState<DocumentExtraction[]>([]);
+  const [historyPagination, setHistoryPagination] = useState<Pagination | null>(null);
+  const [historyPage, setHistoryPage] = useState(1);
   const [historyLoading, setHistoryLoading] = useState(true);
   const [historyError, setHistoryError] = useState<string | null>(null);
 
@@ -60,15 +62,18 @@ export function ExtractionsPage() {
     setHistoryLoading(true);
     setHistoryError(null);
     try {
-      const res = await apiFetch<ExtractionsListResponse>('/api/ai/extractions?page=1&pageSize=20');
+      const res = await apiFetch<ExtractionsListResponse>(
+        `/api/ai/extractions?page=${historyPage}&pageSize=10`,
+      );
       setHistory(res.items);
+      setHistoryPagination(res.pagination);
       setActive((prev) => prev ?? res.items[0] ?? null);
     } catch (err) {
       setHistoryError(err instanceof ApiError ? err.message : 'Failed to load extraction history.');
     } finally {
       setHistoryLoading(false);
     }
-  }, []);
+  }, [historyPage]);
 
   useEffect(() => {
     void fetchHistory();
@@ -407,6 +412,32 @@ export function ExtractionsPage() {
                 </tbody>
               </table>
             </div>
+            {historyPagination && historyPagination.totalPages > 1 ? (
+              <div className="flex items-center justify-between border-t border-slate-200 bg-slate-50 px-4 py-2 text-xs text-slate-600">
+                <span>
+                  Page {historyPagination.page} of {historyPagination.totalPages} (
+                  {historyPagination.total} extractions)
+                </span>
+                <div className="flex gap-1.5">
+                  <button
+                    type="button"
+                    disabled={historyPagination.page <= 1}
+                    onClick={() => setHistoryPage((p) => Math.max(1, p - 1))}
+                    className="rounded border border-slate-300 bg-white px-2.5 py-1 hover:bg-slate-100 disabled:opacity-40"
+                  >
+                    Previous
+                  </button>
+                  <button
+                    type="button"
+                    disabled={historyPagination.page >= historyPagination.totalPages}
+                    onClick={() => setHistoryPage((p) => p + 1)}
+                    className="rounded border border-slate-300 bg-white px-2.5 py-1 hover:bg-slate-100 disabled:opacity-40"
+                  >
+                    Next
+                  </button>
+                </div>
+              </div>
+            ) : null}
           </div>
         )}
       </section>
