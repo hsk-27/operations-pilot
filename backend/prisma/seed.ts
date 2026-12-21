@@ -113,11 +113,23 @@ async function main(): Promise<void> {
 
   const usersByEmail = new Map<string, { id: string; email: string; role: Role }>();
   for (const spec of DEMO_USERS) {
-    const passwordHash = await bcrypt.hash(spec.password, 12);
-    const user = await prisma.user.upsert({
+    const existing = await prisma.user.findUnique({
       where: { email: spec.email },
-      update: { name: spec.name, role: spec.role },
-      create: {
+      select: { id: true, email: true, role: true },
+    });
+    if (existing) {
+      const updated = await prisma.user.update({
+        where: { id: existing.id },
+        data: { name: spec.name, role: spec.role },
+        select: { id: true, email: true, role: true },
+      });
+      usersByEmail.set(updated.email, updated);
+      continue;
+    }
+
+    const passwordHash = await bcrypt.hash(spec.password, 12);
+    const created = await prisma.user.create({
+      data: {
         email: spec.email,
         name: spec.name,
         passwordHash,
@@ -125,7 +137,7 @@ async function main(): Promise<void> {
       },
       select: { id: true, email: true, role: true },
     });
-    usersByEmail.set(user.email, user);
+    usersByEmail.set(created.email, created);
   }
 
   const productsBySku = new Map<
