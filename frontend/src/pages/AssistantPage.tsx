@@ -112,7 +112,7 @@ export function AssistantPage() {
     const history = messages
       .filter((m) => m.text.trim().length > 0)
       .slice(-10)
-      .map((m) => ({ role: m.role, text: m.text }));
+      .map((m) => ({ role: m.role, text: m.text.trim().slice(0, 4000) }));
 
     setMessages((prev) => [...prev, userMsg, assistantMsg]);
     setStreaming(true);
