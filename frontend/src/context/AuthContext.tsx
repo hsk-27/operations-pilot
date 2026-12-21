@@ -39,12 +39,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setSessionExpiredHandler(handleSessionExpired);
   }, [handleSessionExpired]);
 
-  // Keep auth state synchronized across browser tabs when signing out.
+  // Keep auth state synchronized across browser tabs on logout or account switch.
   useEffect(() => {
     function handleStorage(event: StorageEvent) {
-      if (event.key === 'opspilot.accessToken' && event.newValue === null) {
-        setUser(null);
+      if (event.key !== 'opspilot.accessToken' || event.newValue === event.oldValue) {
+        return;
       }
+      if (event.newValue === null) {
+        setUser(null);
+        return;
+      }
+      void apiFetch<{ user: User }>('/api/auth/me')
+        .then((res) => setUser(res.user))
+        .catch(() => {
+          clearTokens();
+          setUser(null);
+        });
     }
     window.addEventListener('storage', handleStorage);
     return () => window.removeEventListener('storage', handleStorage);
