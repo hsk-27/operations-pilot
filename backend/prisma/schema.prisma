@@ -1,0 +1,155 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  OPERATOR
+  VIEWER
+}
+
+enum OrderStatus {
+  PENDING
+  CONFIRMED
+  FULFILLED
+  CANCELLED
+}
+
+model User {
+  id               String   @id @default(uuid()) @db.Uuid
+  email            String   @unique
+  name             String
+  passwordHash     String
+  role             Role     @default(VIEWER)
+  refreshTokenHash String?
+  tokenVersion     Int      @default(0)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  orders              Order[]
+  idempotencyKeys     IdempotencyKey[]
+  auditLogs           AuditLog[]
+  documentExtractions DocumentExtraction[]
+
+  @@index([role])
+}
+
+model Product {
+  id                String   @id @default(uuid()) @db.Uuid
+  sku               String   @unique
+  name              String
+  description       String?
+  unitPriceCents    Int
+  stock             Int
+  lowStockThreshold Int      @default(10)
+  version           Int      @default(0)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  orderItems OrderItem[]
+
+  @@index([stock, lowStockThreshold])
+  @@index([createdAt])
+}
+
+model Order {
+  id          String      @id @default(uuid()) @db.Uuid
+  orderNumber String      @unique
+  userId      String      @db.Uuid
+  status      OrderStatus @default(CONFIRMED)
+  totalCents  Int
+  notes       String?
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  user           User            @relation(fields: [userId], references: [id], onDelete: Restrict)
+  items          OrderItem[]
+  idempotencyKey IdempotencyKey?
+
+  @@index([userId, createdAt])
+  @@index([status, createdAt])
+  @@index([createdAt])
+}
+
+model OrderItem {
+  id             String @id @default(uuid()) @db.Uuid
+  orderId        String @db.Uuid
+  productId      String @db.Uuid
+  skuSnapshot    String
+  nameSnapshot   String
+  quantity       Int
+  unitPriceCents Int
+  lineTotalCents Int
+
+  order   Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@unique([orderId, productId])
+  @@index([orderId])
+  @@index([productId])
+}
+
+model IdempotencyKey {
+  id           String   @id @default(uuid()) @db.Uuid
+  key          String
+  userId       String   @db.Uuid
+  requestHash  String
+  statusCode   Int
+  responseBody Json
+  orderId      String?  @unique @db.Uuid
+  createdAt    DateTime @default(now())
+  expiresAt    DateTime
+
+  user  User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  order Order? @relation(fields: [orderId], references: [id], onDelete: SetNull)
+
+  // Scoping idempotency keys per user prevents cross-user key collisions
+  // and ensures one user can never replay another user's order response.
+  @@unique([userId, key])
+  @@index([expiresAt])
+}
+
+model AuditLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  actorId    String?  @db.Uuid
+  actorEmail String
+  action     String
+  entityType String
+  entityId   String
+  metadata   Json
+  createdAt  DateTime @default(now())
+
+  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId])
+  @@index([actorId, createdAt])
+  @@index([action, createdAt])
+  @@index([createdAt])
+}
+
+model DocumentExtraction {
+  id            String   @id @default(uuid()) @db.Uuid
+  createdById   String   @db.Uuid
+  fileName      String?
+  mimeType      String?
+  sourceText    String
+  vendor        String
+  invoiceNumber String
+  lineItems     Json
+  totalAmount   Decimal  @db.Decimal(12, 2)
+  flags         String[]
+  modelName     String
+  isMock        Boolean  @default(false)
+  createdAt     DateTime @default(now())
+
+  createdBy User @relation(fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@index([createdById, createdAt])
+  @@index([invoiceNumber])
+  @@index([createdAt])
+}

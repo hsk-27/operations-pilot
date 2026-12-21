@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  verify:
+    name: Typecheck, Test & Build
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: opspilot
+          POSTGRES_PASSWORD: opspilot_ci_password
+          POSTGRES_DB: operations_pilot_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U opspilot -d operations_pilot_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://opspilot:opspilot_ci_password@localhost:5432/operations_pilot_test?schema=public
+      JWT_ACCESS_SECRET: ci-access-secret-key-must-be-at-least-32-characters-long
+      JWT_REFRESH_SECRET: ci-refresh-secret-key-must-be-at-least-32-characters-long
+      JWT_ACCESS_EXPIRES_IN: 15m
+      JWT_REFRESH_EXPIRES_IN: 7d
+      CORS_ORIGIN: http://localhost:5173
+      GEMINI_MOCK_MODE: "true"
+      GEMINI_MODEL: gemini-2.5-flash
+      GEMINI_TIMEOUT_MS: "10000"
+      GEMINI_MAX_RETRIES: "1"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24 LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Prisma Client
+        run: npm --workspace=backend run prisma:generate
+
+      - name: Validate Docker Compose config
+        run: docker compose config --quiet
+
+      - name: Run database migrations
+        run: npm --workspace=backend exec prisma migrate deploy
+
+      - name: Verify idempotent seed script
+        run: |
+          npm --workspace=backend run seed
+          npm --workspace=backend run seed
+
+      - name: Type-check backend
+        run: npm --workspace=backend run typecheck
+
+      - name: Type-check frontend
+        run: npm --workspace=frontend run typecheck
+
+      - name: Run backend test suite
+        run: npm --workspace=backend run test
+
+      - name: Build backend & frontend
+        run: npm run build

@@ -1,0 +1,23 @@
+{
+  "name": "operations-pilot",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Production-structured full-stack TypeScript monorepo for inventory, concurrency-safe checkout, AI document extraction, and streaming ops assistance.",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "workspaces": [
+    "backend",
+    "frontend"
+  ],
+  "scripts": {
+    "dev:backend": "npm --workspace=backend run dev",
+    "dev:frontend": "npm --workspace=frontend run dev",
+    "build": "npm --workspace=backend run build && npm --workspace=frontend run build",
+    "typecheck": "npm --workspace=backend run typecheck && npm --workspace=frontend run typecheck",
+    "test": "npm --workspace=backend run test",
+    "seed": "npm --workspace=backend run seed",
+    "prisma:generate": "npm --workspace=backend run prisma:generate",
+    "prisma:migrate": "npm --workspace=backend run prisma:migrate"
+  }
+}
