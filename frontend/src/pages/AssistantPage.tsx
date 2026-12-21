@@ -80,6 +80,13 @@ export function AssistantPage() {
     endRef.current?.scrollIntoView({ behavior: streaming ? 'auto' : 'smooth' });
   }, [messages, streaming]);
 
+  // Abort any in-flight SSE stream if the user navigates away mid-response.
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, []);
+
   async function sendPrompt(promptText: string) {
     const trimmed = promptText.trim();
     if (!trimmed || streaming) return;
