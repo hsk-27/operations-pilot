@@ -1,5 +1,6 @@
 import bcrypt from 'bcryptjs';
 import { Role } from '@prisma/client';
+import { prisma } from '../lib/prisma.js';
 import { AppError } from '../lib/errors.js';
 import { sha256Hex, timingSafeEqualHex } from '../lib/crypto.js';
 import {
@@ -31,7 +32,11 @@ export interface AuthTokenResponse {
   refreshToken: string;
 }
 
-async function issueTokensForUser(user: PublicUser, tokenVersion: number): Promise<AuthTokenResponse> {
+async function issueTokensForUser(
+  user: PublicUser,
+  tokenVersion: number,
+  db: DbClient = prisma,
+): Promise<AuthTokenResponse> {
   const accessToken = signAccessToken({
     userId: user.id,
     email: user.email,
@@ -46,7 +51,7 @@ async function issueTokensForUser(user: PublicUser, tokenVersion: number): Promi
   // Store only a SHA-256 digest of the active refresh token (never the raw JWT)
   // so a database dump cannot be used to mint fresh access tokens.
   const refreshTokenHash = sha256Hex(refreshToken);
-  await userRepository.updateRefreshToken(user.id, refreshTokenHash);
+  await userRepository.updateRefreshToken(user.id, refreshTokenHash, db);
 
   return {
     user,
@@ -66,23 +71,31 @@ export const authService = {
 
     // Self-registration always assigns the least-privileged role (VIEWER).
     // Elevated roles (OPERATOR / ADMIN) must be provisioned administratively.
-    const user = await userRepository.create({
-      email: input.email,
-      name: input.name,
-      passwordHash,
-      role: Role.VIEWER,
-    });
+    return prisma.$transaction(async (tx) => {
+      const user = await userRepository.create(
+        {
+          email: input.email,
+          name: input.name,
+          passwordHash,
+          role: Role.VIEWER,
+        },
+        tx,
+      );
 
-    await auditRepository.create({
-      actorId: user.id,
-      actorEmail: user.email,
-      action: 'USER_REGISTERED',
-      entityType: 'User',
-      entityId: user.id,
-      metadata: { role: user.role },
-    });
+      await auditRepository.create(
+        {
+          actorId: user.id,
+          actorEmail: user.email,
+          action: 'USER_REGISTERED',
+          entityType: 'User',
+          entityId: user.id,
+          metadata: { role: user.role },
+        },
+        tx,
+      );
 
-    return issueTokensForUser(user, 0);
+      return issueTokensForUser(user, 0, tx);
+    });
   },
 
   async login(input: LoginInput): Promise<AuthTokenResponse> {
@@ -109,35 +122,59 @@ export const authService = {
 
   async refresh(refreshToken: string): Promise<AuthTokenResponse> {
     const payload = verifyRefreshToken(refreshToken);
-    const user = await userRepository.findAuthById(payload.sub);
+    const presentedHash = sha256Hex(refreshToken);
 
-    if (!user || !user.refreshTokenHash || user.tokenVersion !== payload.tokenVersion) {
+    // Lock the User row while verifying and rotating so two concurrent refresh
+    // requests using the same token serialize cleanly. On reuse detection, commit
+    // the revocation + audit event before throwing 401 outside the transaction.
+    const outcome = await prisma.$transaction<
+      | { status: 'ok'; tokens: AuthTokenResponse }
+      | { status: 'revoked' }
+      | { status: 'reuse' }
+    >(async (tx) => {
+      const locked = await userRepository.lockByIdForUpdate(tx, payload.sub);
+      const user = locked[0];
+
+      if (!user || !user.refreshTokenHash || user.tokenVersion !== payload.tokenVersion) {
+        return { status: 'revoked' };
+      }
+
+      if (!timingSafeEqualHex(presentedHash, user.refreshTokenHash)) {
+        await userRepository.revokeSessions(user.id, tx);
+        await auditRepository.create(
+          {
+            actorId: user.id,
+            actorEmail: user.email,
+            action: 'REFRESH_TOKEN_REUSE_DETECTED',
+            entityType: 'User',
+            entityId: user.id,
+            metadata: { reason: 'Presented refresh token did not match active rotated digest' },
+          },
+          tx,
+        );
+        return { status: 'reuse' };
+      }
+
+      const publicUser: PublicUser = {
+        id: user.id,
+        email: user.email,
+        name: user.name,
+        role: user.role,
+        createdAt: user.createdAt,
+        updatedAt: user.updatedAt,
+      };
+
+      const tokens = await issueTokensForUser(publicUser, user.tokenVersion, tx);
+      return { status: 'ok', tokens };
+    });
+
+    if (outcome.status === 'revoked') {
       throw new AppError(401, 'UNAUTHORIZED', 'Refresh token has been revoked');
     }
-
-    const presentedHash = sha256Hex(refreshToken);
-    if (!timingSafeEqualHex(presentedHash, user.refreshTokenHash)) {
-      // Token reuse detected (e.g., an old rotated token was replayed):
-      // immediately revoke all active sessions and record a security audit event.
-      await userRepository.revokeSessions(user.id);
-      await auditRepository.create({
-        actorId: user.id,
-        actorEmail: user.email,
-        action: 'REFRESH_TOKEN_REUSE_DETECTED',
-        entityType: 'User',
-        entityId: user.id,
-        metadata: { reason: 'Presented refresh token did not match active rotated digest' },
-      });
+    if (outcome.status === 'reuse') {
       throw new AppError(401, 'UNAUTHORIZED', 'Refresh token reuse detected; please sign in again');
     }
-
-    const publicUser = await userRepository.findPublicById(user.id);
-    if (!publicUser) {
-      throw new AppError(401, 'UNAUTHORIZED', 'Account no longer exists');
-    }
-
-    // Rotate the refresh token on every exchange.
-    return issueTokensForUser(publicUser, user.tokenVersion);
+    return outcome.tokens;
   },
 
   async logout(userId: string): Promise<void> {

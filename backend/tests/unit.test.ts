@@ -26,14 +26,17 @@ describe('Unit Tests (No Database Required)', () => {
     expect(sha256Hex(a)).toBe(sha256Hex(b));
   });
 
-  it('JWT helpers enforce strict separation between access and refresh tokens', () => {
+  it('JWT helpers enforce strict separation and unique jti on back-to-back refresh tokens', () => {
     const userId = '11111111-1111-4111-8111-111111111111';
     const access = signAccessToken({ userId, email: 'a@b.com', role: 'ADMIN', tokenVersion: 2 });
-    const refresh = signRefreshToken({ userId, tokenVersion: 2 });
+    const refresh1 = signRefreshToken({ userId, tokenVersion: 2 });
+    const refresh2 = signRefreshToken({ userId, tokenVersion: 2 });
 
     expect(verifyAccessToken(access).role).toBe('ADMIN');
-    expect(verifyRefreshToken(refresh).sub).toBe(userId);
-    expect(() => verifyAccessToken(refresh)).toThrow(AppError);
+    expect(verifyRefreshToken(refresh1).sub).toBe(userId);
+    expect(refresh1).not.toBe(refresh2);
+    expect(verifyRefreshToken(refresh1).jti).not.toBe(verifyRefreshToken(refresh2).jti);
+    expect(() => verifyAccessToken(refresh1)).toThrow(AppError);
     expect(() => verifyRefreshToken(access)).toThrow(AppError);
   });
 

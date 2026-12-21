@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import jwt, { type SignOptions } from 'jsonwebtoken';
 import { z } from 'zod';
 import { Role } from '@prisma/client';
@@ -15,6 +16,9 @@ const accessPayloadSchema = z.object({
 const refreshPayloadSchema = z.object({
   sub: z.string().uuid(),
   tokenVersion: z.number().int().nonnegative(),
+  // Unique per-token ID guarantees rotated refresh tokens differ even when
+  // issued within the same Unix second (JWT `iat` has 1-second resolution).
+  jti: z.string().uuid(),
   typ: z.literal('refresh'),
 });
 
@@ -47,6 +51,7 @@ export function signRefreshToken(input: {
   const payload: RefreshTokenPayload = {
     sub: input.userId,
     tokenVersion: input.tokenVersion,
+    jti: crypto.randomUUID(),
     typ: 'refresh',
   };
   return jwt.sign(payload, env.JWT_REFRESH_SECRET, {
