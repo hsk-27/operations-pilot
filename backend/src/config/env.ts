@@ -17,8 +17,14 @@ const envSchema = z
     JWT_REFRESH_SECRET: z
       .string()
       .min(32, 'JWT_REFRESH_SECRET must be at least 32 characters'),
-    JWT_ACCESS_EXPIRES_IN: z.string().min(2).default('15m'),
-    JWT_REFRESH_EXPIRES_IN: z.string().min(2).default('7d'),
+    JWT_ACCESS_EXPIRES_IN: z
+      .string()
+      .regex(/^\d+(ms|s|m|h|d|w|y)$/, 'Must be a valid duration such as 15m or 7d')
+      .default('15m'),
+    JWT_REFRESH_EXPIRES_IN: z
+      .string()
+      .regex(/^\d+(ms|s|m|h|d|w|y)$/, 'Must be a valid duration such as 7d or 24h')
+      .default('7d'),
     CORS_ORIGIN: z.string().default('http://localhost:5173'),
     GEMINI_MOCK_MODE: booleanString,
     GEMINI_API_KEY: z.string().optional().default(''),
