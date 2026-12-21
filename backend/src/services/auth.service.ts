@@ -9,13 +9,14 @@ import {
   verifyRefreshToken,
 } from '../lib/jwt.js';
 import { userRepository } from '../repositories/user.repository.js';
+import type { DbClient } from '../repositories/product.repository.js';
 import { auditRepository } from '../repositories/audit.repository.js';
 import type { LoginInput, RegisterInput } from '../validators/auth.validator.js';
 
 const BCRYPT_SALT_ROUNDS = 12;
-// Precomputed bcrypt digest used when login email is not found so response
-// timing stays uniform and does not leak whether an account exists.
-const DUMMY_PASSWORD_HASH = bcrypt.hashSync('operations-pilot-timing-equalizer', BCRYPT_SALT_ROUNDS);
+// Static precomputed $2b$12$ digest used when login email is not found so
+// response timing stays uniform without adding synchronous hashing at startup.
+const DUMMY_PASSWORD_HASH = '$2b$12$eK9KpUROo99GXT9N/R8cAu7IQ9h51UfxAhvQSHP8/GddtUvdKf2Mi';
 
 export interface PublicUser {
   id: string;
