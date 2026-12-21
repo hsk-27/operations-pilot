@@ -93,16 +93,6 @@ export function errorHandler(
     statusCode = 413;
     code = 'BAD_REQUEST';
     message = 'JSON request body exceeds maximum allowed size (1 MB)';
-  } else if (
-    typeof err === 'object' &&
-    err !== null &&
-    'statusCode' in err &&
-    'code' in err &&
-    (err as { statusCode?: number }).statusCode === 404
-  ) {
-    statusCode = 404;
-    code = 'NOT_FOUND';
-    message = err instanceof Error ? err.message : 'Resource not found';
   } else if (env.NODE_ENV !== 'test') {
     console.error('[unhandled-error]', err);
   }
