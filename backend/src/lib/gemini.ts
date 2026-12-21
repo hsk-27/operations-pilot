@@ -60,13 +60,22 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 
 async function withTimeoutAndRetry<T>(
   operation: (signal: AbortSignal) => Promise<T>,
-  options?: { timeoutMs?: number; maxRetries?: number; parentSignal?: AbortSignal },
+  options?: {
+    timeoutMs?: number;
+    maxRetries?: number;
+    parentSignal?: AbortSignal;
+    shouldRetry?: () => boolean;
+  },
 ): Promise<T> {
   const timeoutMs = options?.timeoutMs ?? env.GEMINI_TIMEOUT_MS;
   const maxRetries = options?.maxRetries ?? env.GEMINI_MAX_RETRIES;
 
   let lastError: unknown;
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    if (options?.parentSignal?.aborted) {
+      throw new DOMException('Request aborted by client', 'AbortError');
+    }
+
     const controller = new AbortController();
     const onParentAbort = () => controller.abort();
     options?.parentSignal?.addEventListener('abort', onParentAbort, { once: true });
@@ -94,7 +103,8 @@ async function withTimeoutAndRetry<T>(
         throw lastError;
       }
 
-      if (attempt < maxRetries && isRetryableError(lastError)) {
+      const retryAllowed = options?.shouldRetry ? options.shouldRetry() : true;
+      if (attempt < maxRetries && retryAllowed && isRetryableError(lastError)) {
         const backoffMs = Math.min(4000, 250 * 2 ** attempt) + Math.floor(Math.random() * 150);
         await sleep(backoffMs, options?.parentSignal);
         continue;
@@ -185,6 +195,7 @@ export const geminiGateway = {
     signal?: AbortSignal;
   }): Promise<string> {
     const client = getClient();
+    let emittedChunk = false;
 
     return withTimeoutAndRetry(
       async (abortSignal) => {
@@ -205,13 +216,18 @@ export const geminiGateway = {
           }
           const delta = chunk.text ?? '';
           if (delta.length > 0) {
+            emittedChunk = true;
             fullText += delta;
             params.onChunk(delta);
           }
         }
         return fullText;
       },
-      { parentSignal: params.signal },
+      {
+        parentSignal: params.signal,
+        // Never retry an SSE stream once tokens have already been flushed to the client.
+        shouldRetry: () => !emittedChunk,
+      },
     );
   },
 };
