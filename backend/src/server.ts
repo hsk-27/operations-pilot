@@ -9,16 +9,30 @@ const server = app.listen(env.PORT, () => {
   console.log(`[operations-pilot] Swagger UI available at http://localhost:${env.PORT}/api/docs`);
 });
 
+let shuttingDown = false;
+
 async function shutdown(signal: string): Promise<void> {
+  if (shuttingDown) {
+    return;
+  }
+  shuttingDown = true;
   console.log(`[operations-pilot] Received ${signal}, shutting down gracefully...`);
-  server.close(async () => {
-    await prisma.$disconnect();
-    process.exit(0);
-  });
-  setTimeout(() => {
+
+  const forceTimer = setTimeout(() => {
     console.error('[operations-pilot] Forced shutdown after timeout');
     process.exit(1);
-  }, 10_000).unref();
+  }, 10_000);
+  forceTimer.unref();
+
+  server.close(async (closeErr) => {
+    try {
+      await prisma.$disconnect();
+    } catch (disconnectErr) {
+      console.error('[operations-pilot] Error disconnecting Prisma:', disconnectErr);
+    }
+    clearTimeout(forceTimer);
+    process.exit(closeErr ? 1 : 0);
+  });
 }
 
 process.on('SIGINT', () => void shutdown('SIGINT'));
