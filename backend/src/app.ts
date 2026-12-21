@@ -31,6 +31,10 @@ async function checkDatabaseWithTimeout(timeoutMs = 2000): Promise<void> {
 export function createApp() {
   const app = express();
   app.disable('x-powered-by');
+  if (env.NODE_ENV === 'production') {
+    // Trust the immediate reverse proxy (e.g. Nginx) so req.ip reflects the real client IP.
+    app.set('trust proxy', 1);
+  }
 
   const allowedOrigins = env.CORS_ORIGIN.split(',')
     .map((origin) => origin.trim())
@@ -48,7 +52,8 @@ export function createApp() {
   app.use(
     cors({
       origin: (origin, callback) => {
-        if (!origin || allowedOrigins.includes('*') || allowedOrigins.includes(origin)) {
+        const allowWildcard = env.NODE_ENV !== 'production' && allowedOrigins.includes('*');
+        if (!origin || allowWildcard || allowedOrigins.includes(origin)) {
           callback(null, true);
           return;
         }
