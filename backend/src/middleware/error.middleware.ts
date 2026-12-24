@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { MulterError } from 'multer';
 import { ZodError } from 'zod';
 import { env } from '../config/env.js';
+import { logger } from '../lib/logger.js';
 import { isAppError, AppError } from '../lib/errors.js';
 
 interface ErrorEnvelope {
@@ -94,7 +95,7 @@ export function errorHandler(
     code = 'BAD_REQUEST';
     message = 'JSON request body exceeds maximum allowed size (1 MB)';
   } else if (env.NODE_ENV !== 'test') {
-    console.error('[unhandled-error]', err);
+    logger.error('Unhandled request error', { error: err });
   }
 
   const body: ErrorEnvelope = {

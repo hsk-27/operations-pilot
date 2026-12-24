@@ -2,18 +2,16 @@ import { z } from 'zod';
 
 export const extractedLineItemSchema = z.object({
   sku: z.string().trim().min(1, 'Line item SKU is required').max(64),
-  qty: z.number().int().positive('Line item qty must be a positive integer'),
-  unitPrice: z.number().nonnegative('Line item unitPrice cannot be negative'),
+  qty: z.number().int().positive('Line item qty must be a positive integer').max(1_000_000),
+  unitPrice: z.number().nonnegative('Line item unitPrice cannot be negative').max(100_000_000),
 });
 
 export const documentExtractionOutputSchema = z.object({
-  vendor: z.string().trim().min(1, 'Vendor name is required').max(200),
-  invoiceNumber: z.string().trim().min(1, 'Invoice number is required').max(120),
-  lineItems: z
-    .array(extractedLineItemSchema)
-    .min(1, 'At least one extracted line item is required'),
-  totalAmount: z.number().nonnegative('totalAmount cannot be negative'),
-  flags: z.array(z.string().trim().min(1).max(200)).default([]),
+  vendor: z.string().trim().min(1).max(200).nullable(),
+  invoiceNumber: z.string().trim().min(1).max(120).nullable(),
+  lineItems: z.array(extractedLineItemSchema).max(500).default([]),
+  totalAmount: z.number().nonnegative('totalAmount cannot be negative').max(100_000_000_000).nullable(),
+  flags: z.array(z.string().trim().min(1).max(200)).max(50).default([]),
 });
 
 export const extractDocumentBodySchema = z.object({
@@ -23,7 +21,7 @@ export const extractDocumentBodySchema = z.object({
     .min(10, 'Document text must be at least 10 characters')
     .max(50_000, 'Document text exceeds 50,000 characters'),
   fileName: z.string().trim().max(255).optional(),
-  mimeType: z.string().trim().max(100).optional(),
+  mimeType: z.enum(['text/plain', 'application/pdf']).optional(),
 });
 
 export const listExtractionsQuerySchema = z.object({
@@ -54,7 +52,7 @@ export const getLowStockToolArgsSchema = z.object({
 
 export const getOrderStatusToolArgsSchema = z.object({
   orderNumber: z.string().trim().min(1).max(64).optional(),
-  orderId: z.string().uuid().optional(),
+  orderId: z.uuid().optional(),
 });
 
 export const getRecentAuditLogsToolArgsSchema = z.object({

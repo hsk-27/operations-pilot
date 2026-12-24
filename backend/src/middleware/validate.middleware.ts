@@ -10,7 +10,7 @@ function formatZodIssues(error: z.ZodError) {
   }));
 }
 
-export function validateBody(schema: z.ZodTypeAny): RequestHandler {
+export function validateBody(schema: z.ZodType): RequestHandler {
   return (req: Request, _res: Response, next: NextFunction): void => {
     const result = schema.safeParse(req.body);
     if (!result.success) {
@@ -31,7 +31,7 @@ export function validateBody(schema: z.ZodTypeAny): RequestHandler {
  * Store parsed/coerced query params on `req.validatedQuery` instead so
  * coercions (e.g. `?page=2` -> number `2`) and defaults are preserved.
  */
-export function validateQuery(schema: z.ZodTypeAny): RequestHandler {
+export function validateQuery(schema: z.ZodType): RequestHandler {
   return (req: Request, _res: Response, next: NextFunction): void => {
     const result = schema.safeParse(req.query);
     if (!result.success) {
@@ -47,7 +47,7 @@ export function validateQuery(schema: z.ZodTypeAny): RequestHandler {
   };
 }
 
-export function validateParams(schema: z.ZodTypeAny): RequestHandler {
+export function validateParams(schema: z.ZodType): RequestHandler {
   return (req: Request, _res: Response, next: NextFunction): void => {
     const result = schema.safeParse(req.params);
     if (!result.success) {

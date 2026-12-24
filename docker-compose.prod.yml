@@ -1,0 +1,18 @@
+# Production hardening override.
+# Usage: docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+# Note: terminate TLS in an upstream reverse proxy / load balancer forwarding HTTPS.
+
+services:
+  postgres:
+    # Remove host port exposure completely; only the internal Compose network can reach Postgres.
+    ports: !reset []
+
+  backend:
+    ports: !reset []
+    read_only: true
+    tmpfs:
+      - /tmp
+    environment:
+      COOKIE_SECURE: "true"
+      GEMINI_MOCK_MODE: "false"
+      GEMINI_API_KEY: ${GEMINI_API_KEY:?GEMINI_API_KEY must be set in production}

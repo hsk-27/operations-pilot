@@ -1,8 +1,12 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { ApiError } from '../lib/api';
+import { API_BASE, ApiError } from '../lib/api';
+import type { HealthResponse } from '../types/api';
 import { ErrorBanner } from '../components/StateViews';
+
+const SHOW_DEMO_ACCOUNTS =
+  import.meta.env.DEV || import.meta.env.VITE_SHOW_DEMO_ACCOUNTS === 'true';
 
 const DEMO_ACCOUNTS = [
   { role: 'ADMIN', email: 'admin@opspilot.local', password: 'AdminPass123!' },
@@ -21,6 +25,22 @@ export function LoginPage() {
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<{ code?: string; message: string } | null>(null);
+  const [health, setHealth] = useState<HealthResponse | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetch(`${API_BASE}/health`)
+      .then((r) => r.json() as Promise<HealthResponse>)
+      .then((d) => {
+        if (active) setHealth(d);
+      })
+      .catch(() => {
+        if (active) setHealth(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   if (!loading && user) {
     return <Navigate to={from} replace />;
@@ -45,13 +65,13 @@ export function LoginPage() {
   }
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-slate-50 px-4 py-12">
-      <div className="w-full max-w-md">
-        <div className="mb-6 flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-900 text-sm font-bold text-white">
+    <div className="flex min-h-screen flex-col items-center justify-center overflow-x-hidden bg-slate-50 px-4 py-10">
+      <div className="w-full max-w-md min-w-0">
+        <div className="mb-6 flex items-center gap-3">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-900 text-sm font-bold text-white">
             OP
           </div>
-          <div>
+          <div className="min-w-0">
             <h1 className="text-lg font-semibold leading-tight text-slate-900">
               Operations Pilot
             </h1>
@@ -121,29 +141,50 @@ export function LoginPage() {
           </p>
         </div>
 
-        <div className="mt-4 rounded-lg border border-slate-200 bg-white p-4">
-          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-            Seeded Demo Accounts
-          </div>
-          <div className="mt-2 space-y-1.5">
-            {DEMO_ACCOUNTS.map((acct) => (
-              <button
-                key={acct.email}
-                type="button"
-                onClick={() => {
-                  setEmail(acct.email);
-                  setPassword(acct.password);
-                }}
-                className="flex w-full items-center justify-between rounded border border-slate-200 px-2.5 py-1.5 text-left text-xs hover:bg-slate-50"
-              >
-                <span className="font-mono text-slate-700">{acct.email}</span>
-                <span className="rounded bg-slate-100 px-1.5 py-0.5 font-semibold text-slate-700">
-                  {acct.role}
+        {SHOW_DEMO_ACCOUNTS ? (
+          <div className="mt-4 rounded-lg border border-slate-200 bg-white p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                Local Demo Accounts
+              </span>
+              {health ? (
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset ${
+                    health.database === 'up'
+                      ? 'bg-emerald-50 text-emerald-700 ring-emerald-200'
+                      : 'bg-red-50 text-red-700 ring-red-200'
+                  }`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      health.database === 'up' ? 'bg-emerald-500' : 'bg-red-500'
+                    }`}
+                  />
+                  {health.database === 'up' ? 'API Ready' : 'DB Down'} ·{' '}
+                  {health.mockAiMode ? 'Mock AI' : 'Live Gemini'}
                 </span>
-              </button>
-            ))}
+              ) : null}
+            </div>
+            <div className="mt-2 space-y-1.5">
+              {DEMO_ACCOUNTS.map((acct) => (
+                <button
+                  key={acct.email}
+                  type="button"
+                  onClick={() => {
+                    setEmail(acct.email);
+                    setPassword(acct.password);
+                  }}
+                  className="flex w-full min-w-0 items-center justify-between gap-2 rounded border border-slate-200 px-2.5 py-1.5 text-left text-xs hover:bg-slate-50"
+                >
+                  <span className="truncate font-mono text-slate-700">{acct.email}</span>
+                  <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 font-semibold text-slate-700">
+                    {acct.role}
+                  </span>
+                </button>
+              ))}
+            </div>
           </div>
-        </div>
+        ) : null}
       </div>
     </div>
   );

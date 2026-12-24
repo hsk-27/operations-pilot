@@ -1,8 +1,8 @@
 import 'dotenv/config';
 import bcrypt from 'bcryptjs';
-import { OrderStatus, Prisma, PrismaClient, Role } from '@prisma/client';
-
-const prisma = new PrismaClient();
+import { OrderStatus, Prisma, Role } from '@prisma/client';
+import { prisma } from '../src/lib/prisma.js';
+import { auditRepository } from '../src/repositories/audit.repository.js';
 
 const DEMO_USERS = [
   {
@@ -225,18 +225,16 @@ async function main(): Promise<void> {
       },
     });
 
-    await prisma.auditLog.create({
-      data: {
-        actorId: spec.user.id,
-        actorEmail: spec.user.email,
-        action: 'ORDER_CREATED',
-        entityType: 'Order',
-        entityId: created.id,
-        metadata: {
-          orderNumber: created.orderNumber,
-          totalCents: created.totalCents,
-          seeded: true,
-        },
+    await auditRepository.create({
+      actorId: spec.user.id,
+      actorEmail: spec.user.email,
+      action: 'ORDER_CREATED',
+      entityType: 'Order',
+      entityId: created.id,
+      metadata: {
+        orderNumber: created.orderNumber,
+        totalCents: created.totalCents,
+        seeded: true,
       },
     });
   }
@@ -270,19 +268,17 @@ async function main(): Promise<void> {
       },
     });
 
-    await prisma.auditLog.create({
-      data: {
-        actorId: operator.id,
-        actorEmail: operator.email,
-        action: 'DOCUMENT_EXTRACTED',
-        entityType: 'DocumentExtraction',
-        entityId: sampleExtraction.id,
-        metadata: {
-          vendor: sampleExtraction.vendor,
-          invoiceNumber: sampleExtraction.invoiceNumber,
-          totalAmount: 1602,
-          seeded: true,
-        },
+    await auditRepository.create({
+      actorId: operator.id,
+      actorEmail: operator.email,
+      action: 'DOCUMENT_EXTRACTED',
+      entityType: 'DocumentExtraction',
+      entityId: sampleExtraction.id,
+      metadata: {
+        vendor: sampleExtraction.vendor,
+        invoiceNumber: sampleExtraction.invoiceNumber,
+        totalAmount: 1602,
+        seeded: true,
       },
     });
   }
@@ -293,21 +289,19 @@ async function main(): Promise<void> {
   if (!stockAuditExists) {
     const actuator = productsBySku.get('ACTU-LIN-04');
     if (actuator) {
-      await prisma.auditLog.create({
-        data: {
-          actorId: admin.id,
-          actorEmail: admin.email,
-          action: 'STOCK_ADJUSTED',
-          entityType: 'Product',
-          entityId: actuator.id,
-          metadata: {
-            sku: actuator.sku,
-            previousStock: 10,
-            delta: -6,
-            newStock: 4,
-            reason: 'Cycle count correction — Bay 3 shelf B',
-            seeded: true,
-          },
+      await auditRepository.create({
+        actorId: admin.id,
+        actorEmail: admin.email,
+        action: 'STOCK_ADJUSTED',
+        entityType: 'Product',
+        entityId: actuator.id,
+        metadata: {
+          sku: actuator.sku,
+          previousStock: 10,
+          delta: -6,
+          newStock: 4,
+          reason: 'Cycle count correction — Bay 3 shelf B',
+          seeded: true,
         },
       });
     }

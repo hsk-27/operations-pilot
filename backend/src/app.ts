@@ -11,7 +11,6 @@ import { orderRouter } from './routes/order.routes.js';
 import { aiRouter } from './routes/ai.routes.js';
 import { auditRouter } from './routes/audit.routes.js';
 import { requestIdMiddleware } from './middleware/requestId.middleware.js';
-import { createRateLimiter } from './middleware/rateLimit.middleware.js';
 import { errorHandler, notFoundHandler } from './middleware/error.middleware.js';
 
 async function checkDatabaseWithTimeout(timeoutMs = 2000): Promise<void> {
@@ -31,14 +30,10 @@ async function checkDatabaseWithTimeout(timeoutMs = 2000): Promise<void> {
 export function createApp() {
   const app = express();
   app.disable('x-powered-by');
-  if (env.NODE_ENV === 'production') {
-    // Trust the immediate reverse proxy (e.g. Nginx) so req.ip reflects the real client IP.
-    app.set('trust proxy', 1);
+  if (env.TRUST_PROXY_HOPS > 0) {
+    // Match exact reverse-proxy hop count so req.ip cannot be spoofed via extra headers.
+    app.set('trust proxy', env.TRUST_PROXY_HOPS);
   }
-
-  const allowedOrigins = env.CORS_ORIGIN.split(',')
-    .map((origin) => origin.trim())
-    .filter(Boolean);
 
   app.use(requestIdMiddleware);
 
@@ -52,30 +47,21 @@ export function createApp() {
   app.use(
     cors({
       origin: (origin, callback) => {
-        const allowWildcard = env.NODE_ENV !== 'production' && allowedOrigins.includes('*');
-        if (!origin || allowWildcard || allowedOrigins.includes(origin)) {
+        const allowWildcard =
+          env.NODE_ENV !== 'production' && env.ALLOWED_ORIGINS.includes('*');
+        if (!origin || allowWildcard || env.ALLOWED_ORIGINS.includes(origin)) {
           callback(null, true);
           return;
         }
         callback(null, false);
       },
       credentials: true,
+      allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key', 'X-CSRF-Token', 'X-Request-Id'],
       exposedHeaders: ['Idempotency-Replayed', 'X-Request-Id'],
     }),
   );
 
   app.use(express.json({ limit: '1mb' }));
-
-  const authRateLimiter = createRateLimiter({
-    windowMs: 60_000,
-    maxRequests: 30,
-    keyPrefix: 'auth',
-  });
-  const aiRateLimiter = createRateLimiter({
-    windowMs: 60_000,
-    maxRequests: 20,
-    keyPrefix: 'ai',
-  });
 
   app.get('/health', async (_req, res) => {
     try {
@@ -101,10 +87,10 @@ export function createApp() {
   });
   app.use('/api/docs', swaggerUi.serve, swaggerUi.setup(openApiSpec));
 
-  app.use('/api/auth', authRateLimiter, authRouter);
+  app.use('/api/auth', authRouter);
   app.use('/api/products', productRouter);
   app.use('/api/orders', orderRouter);
-  app.use('/api/ai', aiRateLimiter, aiRouter);
+  app.use('/api/ai', aiRouter);
   app.use('/api/audit-logs', auditRouter);
 
   app.use(notFoundHandler);

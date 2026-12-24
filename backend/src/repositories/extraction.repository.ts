@@ -33,10 +33,10 @@ export const extractionRepository = {
       fileName?: string;
       mimeType?: string;
       sourceText: string;
-      vendor: string;
-      invoiceNumber: string;
+      vendor: string | null;
+      invoiceNumber: string | null;
       lineItems: Prisma.InputJsonValue;
-      totalAmount: Prisma.Decimal;
+      totalAmount: Prisma.Decimal | null;
       flags: string[];
       modelName: string;
       isMock: boolean;

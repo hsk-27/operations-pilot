@@ -21,7 +21,7 @@ export interface User {
 export interface AuthResponse {
   user: User;
   accessToken: string;
-  refreshToken: string;
+  csrfToken: string;
 }
 
 export interface Pagination {
@@ -103,10 +103,10 @@ export interface DocumentExtraction {
   fileName: string | null;
   mimeType: string | null;
   sourceText: string;
-  vendor: string;
-  invoiceNumber: string;
+  vendor: string | null;
+  invoiceNumber: string | null;
   lineItems: ExtractedLineItem[];
-  totalAmount: number;
+  totalAmount: number | null;
   flags: string[];
   modelName: string;
   isMock: boolean;
@@ -126,13 +126,24 @@ export interface ExtractionsListResponse {
 
 export interface AuditLogEntry {
   id: string;
+  sequenceNumber: string;
   actorId: string | null;
   actorEmail: string;
   action: string;
   entityType: string;
   entityId: string;
   metadata: Record<string, unknown>;
+  prevHash: string;
+  eventHash: string;
   createdAt: string;
+}
+
+export interface AuditChainVerificationResponse {
+  valid: boolean;
+  totalEvents: number;
+  headHash: string;
+  brokenAtSequence?: string;
+  reason?: string;
 }
 
 export interface AuditLogsListResponse {

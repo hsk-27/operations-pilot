@@ -2,6 +2,8 @@ export type ErrorCode =
   | 'VALIDATION_ERROR'
   | 'UNAUTHORIZED'
   | 'TOKEN_EXPIRED'
+  | 'CSRF_REJECTED'
+  | 'REFRESH_IN_PROGRESS'
   | 'FORBIDDEN'
   | 'NOT_FOUND'
   | 'CONFLICT'

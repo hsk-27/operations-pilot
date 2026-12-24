@@ -1,13 +1,22 @@
 import { env } from './config/env.js';
 import { prisma } from './lib/prisma.js';
+import { logger } from './lib/logger.js';
 import { app } from './app.js';
 
 const server = app.listen(env.PORT, () => {
-  console.log(
-    `[operations-pilot] API listening on http://localhost:${env.PORT} (env=${env.NODE_ENV}, geminiMock=${env.GEMINI_MOCK_MODE})`,
-  );
-  console.log(`[operations-pilot] Swagger UI available at http://localhost:${env.PORT}/api/docs`);
+  logger.info('Operations Pilot API listening', {
+    port: env.PORT,
+    nodeEnv: env.NODE_ENV,
+    geminiMockMode: env.GEMINI_MOCK_MODE,
+    cookieSecure: env.COOKIE_SECURE,
+    trustProxyHops: env.TRUST_PROXY_HOPS,
+  });
 });
+
+// Guard against Slowloris-style hung HTTP headers/bodies while keeping SSE alive.
+server.headersTimeout = 15_000;
+server.requestTimeout = 30_000;
+server.keepAliveTimeout = 65_000;
 
 let shuttingDown = false;
 
@@ -16,10 +25,10 @@ async function shutdown(signal: string): Promise<void> {
     return;
   }
   shuttingDown = true;
-  console.log(`[operations-pilot] Received ${signal}, shutting down gracefully...`);
+  logger.info('Graceful shutdown initiated', { signal });
 
   const forceTimer = setTimeout(() => {
-    console.error('[operations-pilot] Forced shutdown after timeout');
+    logger.error('Forced shutdown after timeout');
     process.exit(1);
   }, 10_000);
   forceTimer.unref();
@@ -28,7 +37,7 @@ async function shutdown(signal: string): Promise<void> {
     try {
       await prisma.$disconnect();
     } catch (disconnectErr) {
-      console.error('[operations-pilot] Error disconnecting Prisma:', disconnectErr);
+      logger.error('Error disconnecting Prisma during shutdown', { error: disconnectErr });
     }
     clearTimeout(forceTimer);
     process.exit(closeErr ? 1 : 0);

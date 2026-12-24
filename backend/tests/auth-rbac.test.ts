@@ -3,9 +3,16 @@ import request from 'supertest';
 import { Role } from '@prisma/client';
 import { app } from '../src/app.js';
 import { prisma } from '../src/lib/prisma.js';
-import { createProduct, createUserWithToken, resetDatabase } from './helpers.js';
+import { CSRF_COOKIE_NAME, REFRESH_COOKIE_NAME } from '../src/lib/cookies.js';
+import {
+  buildCookieHeader,
+  createProduct,
+  createUserWithToken,
+  extractSetCookies,
+  resetDatabase,
+} from './helpers.js';
 
-describe('Auth, RBAC, IDOR, and Zod Validation', () => {
+describe('Auth, Sessions, CSRF, RBAC, IDOR, and Zod Validation', () => {
   beforeEach(async () => {
     await resetDatabase();
   });
@@ -28,7 +35,28 @@ describe('Auth, RBAC, IDOR, and Zod Validation', () => {
     expect(res.body.error.code).toBe('UNAUTHORIZED');
   });
 
-  it('registers a user as VIEWER, logs in, refreshes (rotating token), and revokes on logout', async () => {
+  it('returns uniform 401 on wrong password and unknown email', async () => {
+    await createUserWithToken({
+      email: 'exists@example.com',
+      password: 'CorrectPassword1!',
+      role: Role.VIEWER,
+    });
+
+    const wrongPwd = await request(app).post('/api/auth/login').send({
+      email: 'exists@example.com',
+      password: 'WrongPassword1!',
+    });
+    const unknownEmail = await request(app).post('/api/auth/login').send({
+      email: 'nobody@example.com',
+      password: 'WrongPassword1!',
+    });
+
+    expect(wrongPwd.status).toBe(401);
+    expect(unknownEmail.status).toBe(401);
+    expect(wrongPwd.body.error.message).toBe(unknownEmail.body.error.message);
+  });
+
+  it('uses HttpOnly refresh cookie + CSRF double-submit, rotates tokens, detects late replay, and isolates per-device sessions', async () => {
     const reg = await request(app).post('/api/auth/register').send({
       email: 'newuser@example.com',
       name: 'New User',
@@ -38,20 +66,62 @@ describe('Auth, RBAC, IDOR, and Zod Validation', () => {
     expect(reg.status).toBe(201);
     expect(reg.body.user.role).toBe(Role.VIEWER);
     expect(reg.body.user.passwordHash).toBeUndefined();
+    expect(reg.body.refreshToken).toBeUndefined();
+    expect(typeof reg.body.csrfToken).toBe('string');
 
-    const oldRefresh = reg.body.refreshToken as string;
+    const rawSetCookies = reg.headers['set-cookie'] as string[] | undefined;
+    expect(rawSetCookies).toBeDefined();
+    const refreshSetCookie = rawSetCookies?.find((c) => c.startsWith(`${REFRESH_COOKIE_NAME}=`));
+    expect(refreshSetCookie).toContain('HttpOnly');
+    expect(refreshSetCookie).toContain('Path=/api/auth');
+    expect(refreshSetCookie).toContain('SameSite=Lax');
+
+    const regCookies = extractSetCookies(rawSetCookies);
+    const oldRefresh = regCookies.get(REFRESH_COOKIE_NAME) ?? '';
+    const regCsrf = regCookies.get(CSRF_COOKIE_NAME) ?? '';
+    expect(oldRefresh.length).toBeGreaterThan(20);
+    expect(regCsrf).toBe(reg.body.csrfToken);
+
+    // CSRF defense: missing header, mismatched token, and disallowed Origin must all fail with 403.
+    const missingCsrf = await request(app)
+      .post('/api/auth/refresh')
+      .set('Cookie', buildCookieHeader(oldRefresh, regCsrf));
+    expect(missingCsrf.status).toBe(403);
+    expect(missingCsrf.body.error.code).toBe('CSRF_REJECTED');
+
+    const badOrigin = await request(app)
+      .post('/api/auth/refresh')
+      .set('Origin', 'https://evil.example')
+      .set('Cookie', buildCookieHeader(oldRefresh, regCsrf))
+      .set('X-CSRF-Token', regCsrf);
+    expect(badOrigin.status).toBe(403);
+    expect(badOrigin.body.error.code).toBe('CSRF_REJECTED');
+
+    // Valid refresh rotates cookie and returns fresh access + csrf tokens (no refreshToken in JSON).
     const refreshed = await request(app)
       .post('/api/auth/refresh')
-      .send({ refreshToken: oldRefresh });
+      .set('Cookie', buildCookieHeader(oldRefresh, regCsrf))
+      .set('X-CSRF-Token', regCsrf);
     expect(refreshed.status).toBe(200);
     expect(refreshed.body.accessToken).toBeTruthy();
-    expect(refreshed.body.refreshToken).not.toBe(oldRefresh);
+    expect(refreshed.body.refreshToken).toBeUndefined();
 
-    // Replaying the rotated refresh token must fail, revoke active sessions,
-    // and write a REFRESH_TOKEN_REUSE_DETECTED security audit entry.
+    const refCookies = extractSetCookies(refreshed.headers['set-cookie']);
+    const newRefresh = refCookies.get(REFRESH_COOKIE_NAME) ?? '';
+    const newCsrf = refCookies.get(CSRF_COOKIE_NAME) ?? '';
+    expect(newRefresh).not.toBe(oldRefresh);
+
+    // Move rotatedAt past the 5s concurrent multi-tab grace window so replaying oldRefresh
+    // represents a genuine token theft replay attack.
+    await prisma.session.updateMany({
+      where: { userId: reg.body.user.id as string },
+      data: { rotatedAt: new Date(Date.now() - 10_000) },
+    });
+
     const replay = await request(app)
       .post('/api/auth/refresh')
-      .send({ refreshToken: oldRefresh });
+      .set('Cookie', buildCookieHeader(oldRefresh, newCsrf))
+      .set('X-CSRF-Token', newCsrf);
     expect(replay.status).toBe(401);
 
     const reuseAudit = await prisma.auditLog.findFirst({
@@ -64,24 +134,62 @@ describe('Auth, RBAC, IDOR, and Zod Validation', () => {
       .set('Authorization', `Bearer ${refreshed.body.accessToken as string}`);
     expect(meAfterRevoke.status).toBe(401);
 
-    const login = await request(app).post('/api/auth/login').send({
+    // Per-device session isolation: log in from two devices, logout device 1, device 2 stays active.
+    const device1 = await request(app).post('/api/auth/login').send({
       email: 'newuser@example.com',
       password: 'StrongPassword1!',
     });
-    expect(login.status).toBe(200);
+    const device2 = await request(app).post('/api/auth/login').send({
+      email: 'newuser@example.com',
+      password: 'StrongPassword1!',
+    });
+    const d1Cookies = extractSetCookies(device1.headers['set-cookie']);
+    const d2Cookies = extractSetCookies(device2.headers['set-cookie']);
 
-    const logout = await request(app)
+    const logoutD1 = await request(app)
       .post('/api/auth/logout')
-      .set('Authorization', `Bearer ${login.body.accessToken as string}`);
-    expect(logout.status).toBe(204);
+      .set('Authorization', `Bearer ${device1.body.accessToken as string}`)
+      .set(
+        'Cookie',
+        buildCookieHeader(
+          d1Cookies.get(REFRESH_COOKIE_NAME) ?? '',
+          d1Cookies.get(CSRF_COOKIE_NAME) ?? '',
+        ),
+      )
+      .set('X-CSRF-Token', d1Cookies.get(CSRF_COOKIE_NAME) ?? '');
+    expect(logoutD1.status).toBe(204);
 
-    const meAfterLogout = await request(app)
+    const meD1 = await request(app)
       .get('/api/auth/me')
-      .set('Authorization', `Bearer ${login.body.accessToken as string}`);
-    expect(meAfterLogout.status).toBe(401);
+      .set('Authorization', `Bearer ${device1.body.accessToken as string}`);
+    expect(meD1.status).toBe(401);
+
+    const meD2 = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${device2.body.accessToken as string}`);
+    expect(meD2.status).toBe(200);
+
+    // logout-all revokes device 2 as well.
+    const logoutAll = await request(app)
+      .post('/api/auth/logout-all')
+      .set('Authorization', `Bearer ${device2.body.accessToken as string}`)
+      .set(
+        'Cookie',
+        buildCookieHeader(
+          d2Cookies.get(REFRESH_COOKIE_NAME) ?? '',
+          d2Cookies.get(CSRF_COOKIE_NAME) ?? '',
+        ),
+      )
+      .set('X-CSRF-Token', d2Cookies.get(CSRF_COOKIE_NAME) ?? '');
+    expect(logoutAll.status).toBe(204);
+
+    const meD2After = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${device2.body.accessToken as string}`);
+    expect(meD2After.status).toBe(401);
   });
 
-  it('enforces RBAC: returns 403 when VIEWER accesses stock adjustment or audit logs', async () => {
+  it('enforces RBAC: returns 403 when VIEWER accesses stock adjustment, audit logs, or audit verification', async () => {
     const { accessToken: viewerToken } = await createUserWithToken({
       email: 'viewer@test.local',
       role: Role.VIEWER,
@@ -105,6 +213,12 @@ describe('Auth, RBAC, IDOR, and Zod Validation', () => {
     expect(forbiddenAudit.status).toBe(403);
     expect(forbiddenAudit.body.error.code).toBe('FORBIDDEN');
 
+    const forbiddenVerify = await request(app)
+      .get('/api/audit-logs/verify')
+      .set('Authorization', `Bearer ${viewerToken}`);
+    expect(forbiddenVerify.status).toBe(403);
+    expect(forbiddenVerify.body.error.code).toBe('FORBIDDEN');
+
     const allowedStock = await request(app)
       .patch(`/api/products/${product.id}/stock`)
       .set('Authorization', `Bearer ${operatorToken}`)
@@ -118,9 +232,17 @@ describe('Auth, RBAC, IDOR, and Zod Validation', () => {
     expect(allowedAudit.status).toBe(200);
     expect(allowedAudit.body.items.length).toBeGreaterThanOrEqual(1);
     expect(allowedAudit.body.items[0].action).toBe('STOCK_ADJUSTED');
+    expect(allowedAudit.body.items[0].sequenceNumber).toBe('1');
+
+    const verifyRes = await request(app)
+      .get('/api/audit-logs/verify')
+      .set('Authorization', `Bearer ${operatorToken}`);
+    expect(verifyRes.status).toBe(200);
+    expect(verifyRes.body.valid).toBe(true);
+    expect(verifyRes.body.totalEvents).toBe(1);
   });
 
-  it('prevents IDOR: VIEWER cannot read another user order and receives 403', async () => {
+  it('prevents IDOR: VIEWER cannot read another user order or extraction and receives 403', async () => {
     const viewerA = await createUserWithToken({
       email: 'viewer-a@test.local',
       role: Role.VIEWER,

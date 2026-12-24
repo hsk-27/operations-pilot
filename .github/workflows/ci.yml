@@ -8,7 +8,7 @@ on:
 
 jobs:
   verify:
-    name: Typecheck, Test & Build
+    name: Typecheck, Security, Test & Build
     runs-on: ubuntu-latest
 
     services:
@@ -16,7 +16,7 @@ jobs:
         image: postgres:16-alpine
         env:
           POSTGRES_USER: opspilot
-          POSTGRES_PASSWORD: opspilot_ci_password
+          POSTGRES_PASSWORD: ci_pg_disposable_pw_938471
           POSTGRES_DB: operations_pilot_test
         ports:
           - 5432:5432
@@ -28,9 +28,9 @@ jobs:
 
     env:
       NODE_ENV: test
-      DATABASE_URL: postgresql://opspilot:opspilot_ci_password@localhost:5432/operations_pilot_test?schema=public
-      JWT_ACCESS_SECRET: ci-access-secret-key-must-be-at-least-32-characters-long
-      JWT_REFRESH_SECRET: ci-refresh-secret-key-must-be-at-least-32-characters-long
+      DATABASE_URL: postgresql://opspilot:ci_pg_disposable_pw_938471@localhost:5432/operations_pilot_test?schema=public
+      JWT_ACCESS_SECRET: 9fK2mP7qR4sT8uV1wX5yZ0bC3dE6fG8hJ2kL4nP6qR8sT1u
+      JWT_REFRESH_SECRET: 3zY9xW7vU5tS3rQ2pN8mL6kJ4hG2fE0dC9bA7yX5wV3uT1s
       JWT_ACCESS_EXPIRES_IN: 15m
       JWT_REFRESH_EXPIRES_IN: 7d
       CORS_ORIGIN: http://localhost:5173
@@ -55,16 +55,50 @@ jobs:
       - name: Generate Prisma Client
         run: npm --workspace=backend run prisma:generate
 
-      - name: Validate Docker Compose config
-        run: docker compose config --quiet
+      - name: Generate ephemeral Compose CI secrets
+        id: compose-env
+        run: |
+          PG_PW="$(node -e "console.log(require('node:crypto').randomBytes(24).toString('base64url'))")"
+          ACCESS_S="$(node -e "console.log(require('node:crypto').randomBytes(36).toString('base64url'))")"
+          REFRESH_S="$(node -e "console.log(require('node:crypto').randomBytes(36).toString('base64url'))")"
+          GEMINI_S="$(node -e "console.log('AIza' + require('node:crypto').randomBytes(24).toString('base64url'))")"
+          echo "::add-mask::$PG_PW"
+          echo "::add-mask::$ACCESS_S"
+          echo "::add-mask::$REFRESH_S"
+          echo "::add-mask::$GEMINI_S"
+          {
+            echo "POSTGRES_USER=opspilot"
+            echo "POSTGRES_PASSWORD=$PG_PW"
+            echo "POSTGRES_DB=operations_pilot_e2e"
+            echo "POSTGRES_PORT=5433"
+            echo "JWT_ACCESS_SECRET=$ACCESS_S"
+            echo "JWT_REFRESH_SECRET=$REFRESH_S"
+            echo "COOKIE_SECURE=false"
+            echo "CORS_ORIGIN=http://localhost:5173"
+            echo "GEMINI_MOCK_MODE=true"
+          } > .env.ci
+          {
+            echo "POSTGRES_USER=opspilot"
+            echo "POSTGRES_PASSWORD=$PG_PW"
+            echo "POSTGRES_DB=operations_pilot_prod_check"
+            echo "JWT_ACCESS_SECRET=$ACCESS_S"
+            echo "JWT_REFRESH_SECRET=$REFRESH_S"
+            echo "GEMINI_API_KEY=$GEMINI_S"
+          } > .env.prod.ci
+
+      - name: Validate Docker Compose manifests (dev and prod override)
+        run: |
+          docker compose --env-file .env.ci config --quiet
+          docker compose --env-file .env.prod.ci -f docker-compose.yml -f docker-compose.prod.yml config --quiet
 
       - name: Run database migrations
         run: npm --workspace=backend exec prisma migrate deploy
 
-      - name: Verify idempotent seed script
+      - name: Verify idempotent seed script and audit hash chain
         run: |
           npm --workspace=backend run seed
           npm --workspace=backend run seed
+          npm --workspace=backend run audit:verify
 
       - name: Type-check backend
         run: npm --workspace=backend run typecheck
@@ -72,8 +106,51 @@ jobs:
       - name: Type-check frontend
         run: npm --workspace=frontend run typecheck
 
-      - name: Run backend test suite
+      - name: Run backend unit and env validation tests
+        run: npm --workspace=backend exec vitest run tests/unit.test.ts tests/env.test.ts
+
+      - name: Run backend PostgreSQL integration, concurrency, and audit tests
         run: npm --workspace=backend run test
+
+      - name: Run frontend component tests (Vitest + RTL)
+        run: npm run test:frontend
+
+      - name: Check dependency security (fail on critical advisories)
+        run: |
+          npm audit --audit-level=critical
+          npm audit --omit=dev || true
 
       - name: Build backend & frontend
         run: npm run build
+
+      - name: Build Docker images and start disposable Compose stack
+        run: |
+          docker compose -p opspilot-ci --env-file .env.ci up -d --build
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:5173/health > /dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          curl -sf http://localhost:5173/health
+          PG_PW="$(grep '^POSTGRES_PASSWORD=' .env.ci | cut -d= -f2-)"
+          ACCESS_S="$(grep '^JWT_ACCESS_SECRET=' .env.ci | cut -d= -f2-)"
+          REFRESH_S="$(grep '^JWT_REFRESH_SECRET=' .env.ci | cut -d= -f2-)"
+          DATABASE_URL="postgresql://opspilot:${PG_PW}@localhost:5433/operations_pilot_e2e?schema=public" \
+            JWT_ACCESS_SECRET="${ACCESS_S}" \
+            JWT_REFRESH_SECRET="${REFRESH_S}" \
+            npm --workspace=backend run seed
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Run Playwright browser E2E tests
+        env:
+          E2E_BASE_URL: http://localhost:5173
+        run: npm run test:e2e
+
+      - name: Teardown disposable Compose stack and CI env files
+        if: always()
+        run: |
+          docker compose -p opspilot-ci --env-file .env.ci down -v || true
+          rm -f .env.ci .env.prod.ci

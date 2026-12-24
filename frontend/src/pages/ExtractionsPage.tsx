@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { AlertTriangle, FileScan, UploadCloud } from 'lucide-react';
+import { AlertTriangle, Check, ChevronRight, Copy, FileScan, UploadCloud } from 'lucide-react';
 import { ApiError, apiFetch } from '../lib/api';
 import { formatDateTime, formatDollars } from '../lib/format';
 import type { DocumentExtraction, ExtractionsListResponse, Pagination } from '../types/api';
@@ -23,6 +23,29 @@ export function ExtractionsPage() {
   );
   const [active, setActive] = useState<DocumentExtraction | null>(null);
   const [viewMode, setViewMode] = useState<'structured' | 'json' | 'source'>('structured');
+  const [copiedJson, setCopiedJson] = useState(false);
+
+  async function copyExtractionJson(ext: DocumentExtraction) {
+    try {
+      await navigator.clipboard.writeText(
+        JSON.stringify(
+          {
+            vendor: ext.vendor,
+            invoiceNumber: ext.invoiceNumber,
+            lineItems: ext.lineItems,
+            totalAmount: ext.totalAmount,
+            flags: ext.flags,
+          },
+          null,
+          2,
+        ),
+      );
+      setCopiedJson(true);
+      setTimeout(() => setCopiedJson(false), 1500);
+    } catch {
+      // Clipboard API unavailable.
+    }
+  }
 
   const [history, setHistory] = useState<DocumentExtraction[]>([]);
   const [historyPagination, setHistoryPagination] = useState<Pagination | null>(null);
@@ -223,7 +246,24 @@ export function ExtractionsPage() {
             {active ? (
               <div className="flex flex-wrap items-center gap-1.5">
                 {active.isMock ? <Badge tone="amber">Mock Mode</Badge> : <Badge tone="emerald">Live Gemini</Badge>}
-                <div className="inline-flex rounded-md border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-medium">
+                <button
+                  type="button"
+                  onClick={() => void copyExtractionJson(active)}
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  {copiedJson ? (
+                    <>
+                      <Check className="h-3 w-3 text-emerald-600" />
+                      Copied
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3 w-3" />
+                      Copy JSON
+                    </>
+                  )}
+                </button>
+                <div className="inline-flex rounded-md border border-slate-200 bg-slate-100 p-0.5 text-[11px] font-medium">
                   {(
                     [
                       ['structured', 'Fields'],
@@ -235,9 +275,9 @@ export function ExtractionsPage() {
                       key={key}
                       type="button"
                       onClick={() => setViewMode(key)}
-                      className={`rounded px-2 py-0.5 ${
+                      className={`rounded px-2 py-0.5 transition-colors ${
                         viewMode === key
-                          ? 'bg-white text-slate-900 shadow-xs'
+                          ? 'bg-slate-900 text-white shadow-xs'
                           : 'text-slate-600 hover:text-slate-900'
                       }`}
                     >
@@ -281,20 +321,34 @@ export function ExtractionsPage() {
           ) : (
             <div className="space-y-4">
               <div className="grid grid-cols-2 gap-3 rounded-md bg-slate-50 p-3 text-xs">
-                <div>
+                <div className="min-w-0">
                   <div className="text-slate-500">Vendor</div>
-                  <div className="mt-0.5 font-semibold text-slate-900">{active.vendor}</div>
+                  <div className="mt-0.5 font-semibold text-slate-900">
+                    {active.vendor ?? (
+                      <span className="font-normal italic text-amber-700">Not detected</span>
+                    )}
+                  </div>
                 </div>
                 <div>
                   <div className="text-slate-500">Invoice / PO #</div>
                   <div className="mt-0.5 font-mono font-semibold text-slate-900">
-                    {active.invoiceNumber}
+                    {active.invoiceNumber ?? (
+                      <span className="font-sans font-normal italic text-amber-700">
+                        Not detected
+                      </span>
+                    )}
                   </div>
                 </div>
                 <div>
                   <div className="text-slate-500">Total Amount</div>
                   <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-slate-900">
-                    {formatDollars(active.totalAmount)}
+                    {active.totalAmount === null ? (
+                      <span className="font-sans text-xs font-normal italic text-amber-700">
+                        Not detected
+                      </span>
+                    ) : (
+                      formatDollars(active.totalAmount)
+                    )}
                   </div>
                 </div>
                 <div>
@@ -337,20 +391,31 @@ export function ExtractionsPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {active.lineItems.map((item, idx) => (
-                      <tr key={`${item.sku}-${idx}`}>
-                        <td className="px-3 py-2 font-mono font-semibold text-slate-900">
-                          {item.sku}
-                        </td>
-                        <td className="px-3 py-2 text-right font-mono tabular-nums">{item.qty}</td>
-                        <td className="px-3 py-2 text-right font-mono tabular-nums">
-                          {formatDollars(item.unitPrice)}
-                        </td>
-                        <td className="px-3 py-2 text-right font-mono font-medium tabular-nums">
-                          {formatDollars(item.qty * item.unitPrice)}
+                    {active.lineItems.length === 0 ? (
+                      <tr>
+                        <td
+                          colSpan={4}
+                          className="px-3 py-4 text-center text-xs italic text-slate-500"
+                        >
+                          No identifiable line items detected (zero synthetic rows generated).
                         </td>
                       </tr>
-                    ))}
+                    ) : (
+                      active.lineItems.map((item, idx) => (
+                        <tr key={`${item.sku}-${idx}`}>
+                          <td className="px-3 py-2 font-mono font-semibold text-slate-900">
+                            {item.sku}
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono tabular-nums">{item.qty}</td>
+                          <td className="px-3 py-2 text-right font-mono tabular-nums">
+                            {formatDollars(item.unitPrice)}
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono font-medium tabular-nums">
+                            {formatDollars(item.qty * item.unitPrice)}
+                          </td>
+                        </tr>
+                      ))
+                    )}
                   </tbody>
                 </table>
               </div>
@@ -390,23 +455,24 @@ export function ExtractionsPage() {
                     <tr
                       key={item.id}
                       onClick={() => setActive(item)}
-                      className={`cursor-pointer hover:bg-slate-50 ${
-                        active?.id === item.id ? 'bg-slate-50' : ''
+                      className={`group cursor-pointer transition-colors hover:bg-slate-100/70 ${
+                        active?.id === item.id ? 'bg-slate-100/80 shadow-[inset_3px_0_0_#0f172a]' : ''
                       }`}
                     >
                       <td className="px-4 py-2.5">
                         <button
                           type="button"
                           onClick={() => setActive(item)}
-                          className="font-mono font-semibold text-slate-900 underline-offset-2 hover:underline focus:underline focus:outline-none"
+                          className="inline-flex items-center gap-1 font-mono font-semibold text-slate-900 underline-offset-2 group-hover:underline focus:underline focus:outline-none"
                         >
-                          {item.invoiceNumber}
+                          {item.invoiceNumber ?? '—'}
+                          <ChevronRight className="h-3 w-3 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-slate-700" />
                         </button>
                       </td>
-                      <td className="px-4 py-2.5 text-slate-700">{item.vendor}</td>
+                      <td className="px-4 py-2.5 text-slate-700">{item.vendor ?? '—'}</td>
                       <td className="px-4 py-2.5 font-mono">{item.lineItems.length}</td>
                       <td className="px-4 py-2.5 text-right font-mono tabular-nums font-medium">
-                        {formatDollars(item.totalAmount)}
+                        {item.totalAmount === null ? '—' : formatDollars(item.totalAmount)}
                       </td>
                       <td className="px-4 py-2.5">
                         {item.flags.length > 0 ? (

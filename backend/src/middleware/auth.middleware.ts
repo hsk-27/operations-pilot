@@ -5,9 +5,9 @@ import { AppError } from '../lib/errors.js';
 import { userRepository } from '../repositories/user.repository.js';
 
 /**
- * Verifies the Bearer access token and re-loads the user's current role and
- * tokenVersion from PostgreSQL so revoked sessions or demoted roles take effect
- * immediately instead of waiting for JWT expiration.
+ * Verifies the Bearer access token and checks both the User's tokenVersion/role
+ * and the backing Session row in PostgreSQL so per-device logouts, global
+ * revocations, and role demotions take effect immediately.
  */
 export async function authenticate(
   req: Request,
@@ -22,14 +22,27 @@ export async function authenticate(
   }
 
   const payload = verifyAccessToken(token);
-  const user = await userRepository.findAuthById(payload.sub);
+  const [user, session] = await Promise.all([
+    userRepository.findAuthById(payload.sub),
+    userRepository.findSessionById(payload.sid),
+  ]);
 
   if (!user || user.tokenVersion !== payload.tokenVersion) {
     throw new AppError(401, 'UNAUTHORIZED', 'Session is no longer valid');
   }
 
+  if (
+    !session ||
+    session.userId !== user.id ||
+    session.revokedAt !== null ||
+    session.expiresAt <= new Date()
+  ) {
+    throw new AppError(401, 'UNAUTHORIZED', 'Session has been revoked or expired');
+  }
+
   req.user = {
     id: user.id,
+    sessionId: session.id,
     email: user.email,
     name: user.name,
     role: user.role,

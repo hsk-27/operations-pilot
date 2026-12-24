@@ -1,5 +1,6 @@
 import type { Request, Response } from 'express';
 import { AppError } from '../lib/errors.js';
+import { logger } from '../lib/logger.js';
 import { aiService } from '../services/ai.service.js';
 import { extractTextFromUpload } from '../services/pdf.service.js';
 import { getAuthenticatedUser } from '../middleware/auth.middleware.js';
@@ -23,12 +24,14 @@ export const aiController = {
     let sourceText: string;
     let fileName: string | undefined;
     let mimeType: string | undefined;
+    let truncated = false;
 
     if (req.file) {
       const uploaded = await extractTextFromUpload(req.file);
       sourceText = uploaded.text;
       fileName = uploaded.fileName;
       mimeType = uploaded.mimeType;
+      truncated = uploaded.truncated;
     } else {
       const parsed = extractDocumentBodySchema.safeParse(req.body);
       if (!parsed.success) {
@@ -48,7 +51,7 @@ export const aiController = {
     }
 
     const extraction = await aiService.extractDocument(
-      { sourceText, fileName, mimeType },
+      { sourceText, fileName, mimeType, truncated },
       actor,
     );
     res.status(201).json({ extraction });
@@ -102,9 +105,12 @@ export const aiController = {
       );
     } catch (err) {
       if (!abortController.signal.aborted) {
-        const code = err instanceof AppError ? err.code : 'AI_UPSTREAM_ERROR';
-        const message =
-          err instanceof Error ? err.message : 'Ops assistant streaming failed';
+        const isAppError = err instanceof AppError;
+        if (!isAppError) {
+          logger.error('Ops assistant streaming failed unexpectedly', { err });
+        }
+        const code = isAppError ? err.code : 'AI_UPSTREAM_ERROR';
+        const message = isAppError ? err.message : 'Ops assistant streaming failed';
         writeSseEvent(res, 'error', { code, message });
       }
     } finally {

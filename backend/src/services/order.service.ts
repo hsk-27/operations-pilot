@@ -86,8 +86,8 @@ export const orderService = {
    *    so concurrent multi-SKU checkouts acquire locks in a single global order,
    *    eliminating AB-BA deadlocks and preventing overselling.
    * 3. Decrements stock, inserts Order + OrderItem snapshots using authoritative
-   *    server-side unit prices, writes an immutable AuditLog entry, and persists
-   *    the IdempotencyKey response atomically.
+   *    server-side unit prices, writes an append-only hash-chained AuditLog entry,
+   *    and persists the IdempotencyKey response atomically.
    */
   async createOrder(
     input: CreateOrderInput,

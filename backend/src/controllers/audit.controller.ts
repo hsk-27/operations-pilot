@@ -8,4 +8,9 @@ export const auditController = {
     const result = await auditService.list(query);
     res.status(200).json(result);
   },
+
+  async verify(_req: Request, res: Response): Promise<void> {
+    const result = await auditService.verifyChain();
+    res.status(result.valid ? 200 : 409).json(result);
+  },
 };

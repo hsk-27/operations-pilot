@@ -17,6 +17,7 @@ export function Layout() {
   const { user, logout, hasRole } = useAuth();
   const navigate = useNavigate();
   const [health, setHealth] = useState<HealthResponse | null>(null);
+  const [loggingOut, setLoggingOut] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -36,8 +37,14 @@ export function Layout() {
   }, []);
 
   async function handleLogout() {
-    await logout();
-    navigate('/login', { replace: true });
+    if (loggingOut) return;
+    setLoggingOut(true);
+    try {
+      await logout();
+      navigate('/login', { replace: true });
+    } finally {
+      setLoggingOut(false);
+    }
   }
 
   const navItems = [
@@ -55,18 +62,18 @@ export function Layout() {
   return (
     <div className="min-h-screen bg-slate-50">
       <header className="sticky top-0 z-20 border-b border-slate-200 bg-white">
-        <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6">
-          <div className="flex items-center gap-6">
-            <NavLink to="/inventory" className="flex items-center gap-2">
-              <div className="flex h-7 w-7 items-center justify-center rounded-md bg-slate-900 text-xs font-bold tracking-tight text-white">
+        <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-2 px-3 sm:gap-4 sm:px-6">
+          <div className="flex min-w-0 items-center gap-3 md:gap-6">
+            <NavLink to="/inventory" className="flex min-w-0 items-center gap-2">
+              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-slate-900 text-xs font-bold tracking-tight text-white">
                 OP
               </div>
-              <span className="text-sm font-semibold tracking-tight text-slate-900">
+              <span className="truncate text-sm font-semibold tracking-tight text-slate-900">
                 Operations Pilot
               </span>
             </NavLink>
 
-            <nav className="hidden items-center gap-1 md:flex">
+            <nav aria-label="Primary navigation" className="hidden items-center gap-1 md:flex">
               {navItems.map(({ to, label, icon: Icon }) => (
                 <NavLink
                   key={to}
@@ -79,14 +86,14 @@ export function Layout() {
                     }`
                   }
                 >
-                  <Icon className="h-4 w-4" />
+                  <Icon className="h-4 w-4 shrink-0" />
                   <span>{label}</span>
                 </NavLink>
               ))}
             </nav>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
             {health ? (
               <span
                 title={`Database: ${health.database} · AI mode: ${health.mockAiMode ? 'mock' : 'live'}`}
@@ -116,7 +123,7 @@ export function Layout() {
             </a>
 
             {user ? (
-              <div className="flex items-center gap-2.5 border-l border-slate-200 pl-3">
+              <div className="flex items-center gap-1.5 border-l border-slate-200 pl-2 sm:gap-2.5 sm:pl-3">
                 <div className="hidden text-right sm:block">
                   <div className="text-xs font-semibold leading-tight text-slate-900">
                     {user.name}
@@ -126,19 +133,26 @@ export function Layout() {
                 <RoleBadge role={user.role} />
                 <button
                   type="button"
+                  disabled={loggingOut}
                   onClick={() => void handleLogout()}
                   title="Sign out"
-                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  aria-label="Sign out"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 sm:px-2.5"
                 >
                   <LogOut className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Logout</span>
+                  <span className="hidden sm:inline">
+                    {loggingOut ? 'Signing out...' : 'Logout'}
+                  </span>
                 </button>
               </div>
             ) : null}
           </div>
         </div>
 
-        <nav className="flex gap-1 overflow-x-auto border-t border-slate-100 px-4 py-1.5 md:hidden">
+        <nav
+          aria-label="Mobile navigation"
+          className="no-scrollbar flex gap-1 overflow-x-auto border-t border-slate-100 px-3 py-1.5 md:hidden"
+        >
           {navItems.map(({ to, label, icon: Icon }) => (
             <NavLink
               key={to}

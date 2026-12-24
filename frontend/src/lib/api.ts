@@ -7,8 +7,88 @@ export function getApiDocsUrl(): string {
   return `${API_BASE}/api/docs`;
 }
 
-const ACCESS_TOKEN_KEY = 'opspilot.accessToken';
-const REFRESH_TOKEN_KEY = 'opspilot.refreshToken';
+const CSRF_COOKIE_NAME = 'opspilot_csrf';
+const AUTH_CHANNEL_NAME = 'opspilot-auth';
+
+// Security design: access tokens live strictly in JS memory (never localStorage
+// or sessionStorage). Refresh tokens live in an HttpOnly cookie set by the backend.
+let memoryAccessToken: string | null = null;
+let memoryCsrfToken: string | null = null;
+let inFlightRefresh: Promise<string | null> | null = null;
+let onSessionExpired: (() => void) | null = null;
+let lastRefreshedAt = 0;
+
+export type AuthBroadcastMessage =
+  | { type: 'token_refreshed'; accessToken: string; csrfToken: string }
+  | { type: 'signed_out' };
+
+let authChannel: BroadcastChannel | null = null;
+function getAuthChannel(): BroadcastChannel | null {
+  if (typeof BroadcastChannel === 'undefined') {
+    return null;
+  }
+  if (!authChannel) {
+    authChannel = new BroadcastChannel(AUTH_CHANNEL_NAME);
+  }
+  return authChannel;
+}
+
+export function subscribeAuthBroadcast(
+  handler: (message: AuthBroadcastMessage) => void,
+): () => void {
+  const channel = getAuthChannel();
+  if (!channel) {
+    return () => undefined;
+  }
+  const listener = (event: MessageEvent<AuthBroadcastMessage>) => {
+    handler(event.data);
+  };
+  channel.addEventListener('message', listener);
+  return () => channel.removeEventListener('message', listener);
+}
+
+export function setAuthTokens(accessToken: string, csrfToken: string, broadcast = true): void {
+  memoryAccessToken = accessToken;
+  memoryCsrfToken = csrfToken;
+  lastRefreshedAt = Date.now();
+  if (broadcast) {
+    getAuthChannel()?.postMessage({
+      type: 'token_refreshed',
+      accessToken,
+      csrfToken,
+    } satisfies AuthBroadcastMessage);
+  }
+}
+
+export function clearAuthTokens(broadcast = true): void {
+  memoryAccessToken = null;
+  memoryCsrfToken = null;
+  if (broadcast) {
+    getAuthChannel()?.postMessage({ type: 'signed_out' } satisfies AuthBroadcastMessage);
+  }
+}
+
+export function getAccessToken(): string | null {
+  return memoryAccessToken;
+}
+
+export function readCsrfToken(): string | null {
+  if (typeof document !== 'undefined') {
+    const match = document.cookie
+      .split(';')
+      .map((c) => c.trim())
+      .find((c) => c.startsWith(`${CSRF_COOKIE_NAME}=`));
+    if (match) {
+      const value = match.slice(CSRF_COOKIE_NAME.length + 1);
+      try {
+        return decodeURIComponent(value);
+      } catch {
+        return value;
+      }
+    }
+  }
+  return memoryCsrfToken;
+}
 
 export class ApiError extends Error {
   public readonly status: number;
@@ -24,63 +104,89 @@ export class ApiError extends Error {
   }
 }
 
-export function getStoredTokens(): { accessToken: string | null; refreshToken: string | null } {
-  return {
-    accessToken: localStorage.getItem(ACCESS_TOKEN_KEY),
-    refreshToken: localStorage.getItem(REFRESH_TOKEN_KEY),
-  };
-}
-
-export function storeTokens(accessToken: string, refreshToken: string): void {
-  localStorage.setItem(ACCESS_TOKEN_KEY, accessToken);
-  localStorage.setItem(REFRESH_TOKEN_KEY, refreshToken);
-}
-
-export function clearTokens(): void {
-  localStorage.removeItem(ACCESS_TOKEN_KEY);
-  localStorage.removeItem(REFRESH_TOKEN_KEY);
-}
-
-let inFlightRefresh: Promise<string | null> | null = null;
-let onSessionExpired: (() => void) | null = null;
-
 export function setSessionExpiredHandler(handler: () => void): void {
   onSessionExpired = handler;
 }
 
-async function tryRefreshAccessToken(): Promise<string | null> {
+async function performRefreshRequest(attempt = 0): Promise<string | null> {
+  const csrfToken = readCsrfToken();
+  if (!csrfToken) {
+    return null;
+  }
+
+  try {
+    const res = await fetch(`${API_BASE}/api/auth/refresh`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'X-CSRF-Token': csrfToken,
+      },
+    });
+
+    if (res.status === 409) {
+      // Another tab just rotated the cookie inside the server grace window;
+      // wait briefly and retry once using the updated cookie or broadcast token.
+      // Never clear auth tokens on 409 so we do not falsely sign out the winning tab.
+      if (attempt === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        if (memoryAccessToken && Date.now() - lastRefreshedAt < 5000) {
+          return memoryAccessToken;
+        }
+        return performRefreshRequest(1);
+      }
+      return memoryAccessToken && Date.now() - lastRefreshedAt < 5000
+        ? memoryAccessToken
+        : null;
+    }
+
+    if (!res.ok) {
+      clearAuthTokens();
+      onSessionExpired?.();
+      return null;
+    }
+
+    const data = (await res.json()) as AuthResponse;
+    setAuthTokens(data.accessToken, data.csrfToken);
+    return data.accessToken;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Coordinates refresh calls both within one tab (single-flight Promise) and
+ * across tabs (Web Locks API + BroadcastChannel) so concurrent tabs never race
+ * each other into false refresh-token reuse revocation.
+ */
+export async function tryRefreshAccessToken(): Promise<string | null> {
   if (inFlightRefresh) {
     return inFlightRefresh;
   }
 
-  inFlightRefresh = (async () => {
-    const { refreshToken } = getStoredTokens();
-    if (!refreshToken) {
-      return null;
-    }
+  const run = async (): Promise<string | null> => {
+    const tokenBeforeLock = memoryAccessToken;
+    const timestampBeforeLock = lastRefreshedAt;
 
-    try {
-      const res = await fetch(`${API_BASE}/api/auth/refresh`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ refreshToken }),
-      });
-
-      if (!res.ok) {
-        clearTokens();
-        onSessionExpired?.();
-        return null;
+    const executeLocked = async (): Promise<string | null> => {
+      // Another tab may have refreshed and broadcast a newer token while waiting for the lock.
+      if (
+        memoryAccessToken &&
+        (memoryAccessToken !== tokenBeforeLock || lastRefreshedAt > timestampBeforeLock)
+      ) {
+        return memoryAccessToken;
       }
+      return performRefreshRequest(0);
+    };
 
-      const data = (await res.json()) as AuthResponse;
-      storeTokens(data.accessToken, data.refreshToken);
-      return data.accessToken;
-    } catch {
-      return null;
-    } finally {
-      inFlightRefresh = null;
+    if (typeof navigator !== 'undefined' && navigator.locks?.request) {
+      return navigator.locks.request('opspilot-auth-refresh', executeLocked);
     }
-  })();
+    return executeLocked();
+  };
+
+  inFlightRefresh = run().finally(() => {
+    inFlightRefresh = null;
+  });
 
   return inFlightRefresh;
 }
@@ -104,14 +210,19 @@ export interface ApiRequestResult<T> {
 
 export async function apiFetchWithHeaders<T>(
   path: string,
-  options: RequestInit & { skipAuthRefresh?: boolean } = {},
+  options: RequestInit & { skipAuthRefresh?: boolean; includeCsrf?: boolean } = {},
 ): Promise<ApiRequestResult<T>> {
-  const { skipAuthRefresh = false, ...fetchOptions } = options;
-  const { accessToken } = getStoredTokens();
+  const { skipAuthRefresh = false, includeCsrf = false, ...fetchOptions } = options;
 
   const headers = new Headers(fetchOptions.headers);
-  if (accessToken && !headers.has('Authorization')) {
-    headers.set('Authorization', `Bearer ${accessToken}`);
+  if (memoryAccessToken && !headers.has('Authorization')) {
+    headers.set('Authorization', `Bearer ${memoryAccessToken}`);
+  }
+  if (includeCsrf) {
+    const csrf = readCsrfToken();
+    if (csrf) {
+      headers.set('X-CSRF-Token', csrf);
+    }
   }
   if (
     fetchOptions.body &&
@@ -121,13 +232,21 @@ export async function apiFetchWithHeaders<T>(
     headers.set('Content-Type', 'application/json');
   }
 
-  let res = await fetch(`${API_BASE}${path}`, { ...fetchOptions, headers });
+  let res = await fetch(`${API_BASE}${path}`, {
+    ...fetchOptions,
+    credentials: 'include',
+    headers,
+  });
 
   if (res.status === 401 && !skipAuthRefresh) {
     const newAccessToken = await tryRefreshAccessToken();
     if (newAccessToken) {
       headers.set('Authorization', `Bearer ${newAccessToken}`);
-      res = await fetch(`${API_BASE}${path}`, { ...fetchOptions, headers });
+      res = await fetch(`${API_BASE}${path}`, {
+        ...fetchOptions,
+        credentials: 'include',
+        headers,
+      });
     }
   }
 
@@ -145,7 +264,7 @@ export async function apiFetchWithHeaders<T>(
 
 export async function apiFetch<T>(
   path: string,
-  options: RequestInit & { skipAuthRefresh?: boolean } = {},
+  options: RequestInit & { skipAuthRefresh?: boolean; includeCsrf?: boolean } = {},
 ): Promise<T> {
   const { data } = await apiFetchWithHeaders<T>(path, options);
   return data;
@@ -168,17 +287,17 @@ export async function streamSsePost(
     signal?: AbortSignal;
   },
 ): Promise<void> {
-  const { accessToken } = getStoredTokens();
   const headers = new Headers({
     'Content-Type': 'application/json',
     Accept: 'text/event-stream',
   });
-  if (accessToken) {
-    headers.set('Authorization', `Bearer ${accessToken}`);
+  if (memoryAccessToken) {
+    headers.set('Authorization', `Bearer ${memoryAccessToken}`);
   }
 
   let res = await fetch(`${API_BASE}${path}`, {
     method: 'POST',
+    credentials: 'include',
     headers,
     body: JSON.stringify(body),
     signal: handlers.signal,
@@ -190,6 +309,7 @@ export async function streamSsePost(
       headers.set('Authorization', `Bearer ${refreshed}`);
       res = await fetch(`${API_BASE}${path}`, {
         method: 'POST',
+        credentials: 'include',
         headers,
         body: JSON.stringify(body),
         signal: handlers.signal,
@@ -250,7 +370,6 @@ export async function streamSsePost(
     }
   }
 
-  // Flush any trailing SSE frame sent right before stream EOF without \n\n.
   if (buffer.trim()) {
     emitFrame(buffer);
   }

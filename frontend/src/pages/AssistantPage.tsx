@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Send, Square, Trash2, Wrench } from 'lucide-react';
+import { Check, Copy, Send, Square, Trash2, Wrench } from 'lucide-react';
 import { ApiError, streamSsePost } from '../lib/api';
 import { Badge } from '../components/Badge';
 import { ErrorBanner } from '../components/StateViews';
@@ -26,7 +26,11 @@ const SUGGESTIONS = [
 ];
 
 function renderInlineMarkdown(line: string): ReactNode[] {
-  const parts = line.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  // Negative lookbehind/lookahead prevents intra-word underscores (like GEMINI_MOCK_MODE)
+  // from being treated as italic delimiters.
+  const parts = line.split(
+    /(\*\*[^*\n]+\*\*|`[^`\n]+`|(?<!\w)_[^_\n]+_(?!\w)|(?<!\*)\*[^*\n]+\*(?!\*))/g,
+  );
   return parts.map((part, idx) => {
     if (part.startsWith('**') && part.endsWith('**')) {
       return (
@@ -40,6 +44,16 @@ function renderInlineMarkdown(line: string): ReactNode[] {
         <code key={idx} className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px] text-slate-800">
           {part.slice(1, -1)}
         </code>
+      );
+    }
+    if (
+      (part.startsWith('_') && part.endsWith('_') && part.length > 2) ||
+      (part.startsWith('*') && part.endsWith('*') && part.length > 2)
+    ) {
+      return (
+        <em key={idx} className="italic text-slate-600">
+          {part.slice(1, -1)}
+        </em>
       );
     }
     return <span key={idx}>{part}</span>;
@@ -73,8 +87,19 @@ export function AssistantPage() {
   const [input, setInput] = useState('');
   const [streaming, setStreaming] = useState(false);
   const [error, setError] = useState<{ code?: string; message: string } | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
+
+  async function copyMessage(id: string, text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(id);
+      setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1500);
+    } catch {
+      // Clipboard API unavailable.
+    }
+  }
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: streaming ? 'auto' : 'smooth' });
@@ -302,7 +327,26 @@ export function AssistantPage() {
                   {msg.role === 'model' && msg.isStreaming ? (
                     <span className="ml-1 inline-block h-3.5 w-1.5 animate-pulse bg-slate-400 align-middle" />
                   ) : msg.role === 'model' && msg.isMock !== undefined ? (
-                    <div className="mt-2 flex justify-end">
+                    <div className="mt-2 flex items-center justify-end gap-2">
+                      {msg.text ? (
+                        <button
+                          type="button"
+                          onClick={() => void copyMessage(msg.id, msg.text)}
+                          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-slate-500 hover:bg-slate-200/70 hover:text-slate-800"
+                        >
+                          {copiedId === msg.id ? (
+                            <>
+                              <Check className="h-3 w-3" />
+                              Copied
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3 w-3" />
+                              Copy
+                            </>
+                          )}
+                        </button>
+                      ) : null}
                       <Badge tone={msg.isMock ? 'amber' : 'emerald'}>
                         {msg.isMock ? 'Mock Mode' : 'Live Gemini'}
                       </Badge>
@@ -314,6 +358,21 @@ export function AssistantPage() {
           )}
           <div ref={endRef} />
         </div>
+
+        {messages.length > 0 && !streaming ? (
+          <div className="no-scrollbar flex gap-1.5 overflow-x-auto border-t border-slate-100 bg-slate-50/70 px-3 py-2">
+            {SUGGESTIONS.map((suggestion) => (
+              <button
+                key={suggestion}
+                type="button"
+                onClick={() => void sendPrompt(suggestion)}
+                className="shrink-0 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+              >
+                {suggestion}
+              </button>
+            ))}
+          </div>
+        ) : null}
 
         <form
           onSubmit={handleSubmit}

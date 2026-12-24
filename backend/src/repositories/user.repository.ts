@@ -11,15 +11,14 @@ export const publicUserSelect = {
   updatedAt: true,
 } as const;
 
-export interface LockedUserRow {
+export interface LockedSessionRow {
   id: string;
-  email: string;
-  name: string;
-  role: Role;
-  tokenVersion: number;
-  refreshTokenHash: string | null;
-  createdAt: Date;
-  updatedAt: Date;
+  userId: string;
+  refreshTokenHash: string;
+  prevRefreshTokenHash: string | null;
+  rotatedAt: Date | null;
+  expiresAt: Date;
+  revokedAt: Date | null;
 }
 
 export const userRepository = {
@@ -36,7 +35,8 @@ export const userRepository = {
         name: true,
         role: true,
         tokenVersion: true,
-        refreshTokenHash: true,
+        createdAt: true,
+        updatedAt: true,
       },
     });
   },
@@ -46,15 +46,6 @@ export const userRepository = {
       where: { id },
       select: publicUserSelect,
     });
-  },
-
-  lockByIdForUpdate(tx: Prisma.TransactionClient, id: string) {
-    return tx.$queryRaw<LockedUserRow[]>`
-      SELECT id, email, name, role, "tokenVersion", "refreshTokenHash", "createdAt", "updatedAt"
-      FROM "User"
-      WHERE id = ${id}::uuid
-      FOR UPDATE
-    `;
   },
 
   create(
@@ -67,21 +58,72 @@ export const userRepository = {
     });
   },
 
-  updateRefreshToken(id: string, refreshTokenHash: string | null, db: DbClient = prisma) {
-    return db.user.update({
+  createSession(
+    data: {
+      id: string;
+      userId: string;
+      refreshTokenHash: string;
+      expiresAt: Date;
+      userAgent?: string;
+      ipAddress?: string;
+    },
+    db: DbClient = prisma,
+  ) {
+    return db.session.create({ data });
+  },
+
+  findSessionById(id: string, db: DbClient = prisma) {
+    return db.session.findUnique({
       where: { id },
-      data: { refreshTokenHash },
-      select: publicUserSelect,
+      select: {
+        id: true,
+        userId: true,
+        expiresAt: true,
+        revokedAt: true,
+      },
     });
   },
 
-  revokeSessions(id: string, db: DbClient = prisma) {
+  lockSessionByIdForUpdate(tx: Prisma.TransactionClient, id: string) {
+    return tx.$queryRaw<LockedSessionRow[]>`
+      SELECT id, "userId", "refreshTokenHash", "prevRefreshTokenHash", "rotatedAt", "expiresAt", "revokedAt"
+      FROM "Session"
+      WHERE id = ${id}::uuid
+      FOR UPDATE
+    `;
+  },
+
+  rotateSession(
+    tx: Prisma.TransactionClient,
+    id: string,
+    data: {
+      prevRefreshTokenHash: string;
+      refreshTokenHash: string;
+      rotatedAt: Date;
+      expiresAt: Date;
+    },
+  ) {
+    return tx.session.update({
+      where: { id },
+      data,
+    });
+  },
+
+  revokeSession(id: string, db: DbClient = prisma) {
+    return db.session.updateMany({
+      where: { id, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+  },
+
+  async revokeAllUserSessions(id: string, db: DbClient = prisma) {
+    await db.session.updateMany({
+      where: { userId: id, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
     return db.user.update({
       where: { id },
-      data: {
-        refreshTokenHash: null,
-        tokenVersion: { increment: 1 },
-      },
+      data: { tokenVersion: { increment: 1 } },
     });
   },
 };

@@ -86,8 +86,8 @@ export const openApiSpec = {
         type: 'object',
         properties: {
           id: { type: 'string', format: 'uuid' },
-          vendor: { type: 'string' },
-          invoiceNumber: { type: 'string' },
+          vendor: { type: 'string', nullable: true },
+          invoiceNumber: { type: 'string', nullable: true },
           lineItems: {
             type: 'array',
             items: {
@@ -99,7 +99,7 @@ export const openApiSpec = {
               },
             },
           },
-          totalAmount: { type: 'number' },
+          totalAmount: { type: 'number', nullable: true },
           flags: { type: 'array', items: { type: 'string' } },
           modelName: { type: 'string' },
           isMock: { type: 'boolean' },
@@ -175,22 +175,21 @@ export const openApiSpec = {
     '/api/auth/refresh': {
       post: {
         tags: ['Auth'],
-        summary: 'Rotate refresh token and issue a fresh token pair',
-        requestBody: {
-          required: true,
-          content: {
-            'application/json': {
-              schema: {
-                type: 'object',
-                required: ['refreshToken'],
-                properties: { refreshToken: { type: 'string' } },
-              },
-            },
+        summary: 'Rotate HttpOnly refresh cookie and issue a fresh in-memory access token (requires X-CSRF-Token)',
+        parameters: [
+          {
+            name: 'X-CSRF-Token',
+            in: 'header',
+            required: true,
+            schema: { type: 'string' },
           },
-        },
+        ],
         responses: {
-          '200': { description: 'Tokens rotated' },
+          '200': { description: 'Tokens rotated; new HttpOnly refresh cookie set' },
           '401': { description: 'Invalid, expired, or reused refresh token' },
+          '403': { description: 'CSRF validation failed' },
+          '409': { description: 'Concurrent refresh already rotated session (REFRESH_IN_PROGRESS)' },
+          '429': { description: 'Rate limit exceeded' },
         },
       },
     },
@@ -198,10 +197,23 @@ export const openApiSpec = {
       post: {
         tags: ['Auth'],
         security: [{ bearerAuth: [] }],
-        summary: 'Revoke all active sessions for the current user',
+        summary: 'Revoke current device session and clear auth cookies (requires X-CSRF-Token)',
         responses: {
           '204': { description: 'Logged out' },
           '401': { description: 'Unauthenticated' },
+          '403': { description: 'CSRF validation failed' },
+        },
+      },
+    },
+    '/api/auth/logout-all': {
+      post: {
+        tags: ['Auth'],
+        security: [{ bearerAuth: [] }],
+        summary: 'Revoke all active device sessions for the current user and bump tokenVersion',
+        responses: {
+          '204': { description: 'All sessions revoked' },
+          '401': { description: 'Unauthenticated' },
+          '403': { description: 'CSRF validation failed' },
         },
       },
     },
@@ -502,7 +514,7 @@ export const openApiSpec = {
       get: {
         tags: ['Audit'],
         security: [{ bearerAuth: [] }],
-        summary: 'List immutable audit logs (ADMIN / OPERATOR only)',
+        summary: 'List append-only hash-chained audit logs (ADMIN / OPERATOR only)',
         parameters: [
           { name: 'page', in: 'query', schema: { type: 'integer', default: 1 } },
           { name: 'pageSize', in: 'query', schema: { type: 'integer', default: 20 } },
@@ -511,8 +523,20 @@ export const openApiSpec = {
           { name: 'actorEmail', in: 'query', schema: { type: 'string' } },
         ],
         responses: {
-          '200': { description: 'Paginated audit log entries' },
+          '200': { description: 'Paginated audit log entries with sequenceNumber, prevHash, and eventHash' },
           '403': { description: 'Forbidden for VIEWER' },
+        },
+      },
+    },
+    '/api/audit-logs/verify': {
+      get: {
+        tags: ['Audit'],
+        security: [{ bearerAuth: [] }],
+        summary: 'Verify SHA-256 hash chain continuity and digests across AuditLog',
+        responses: {
+          '200': { description: 'Audit chain valid' },
+          '403': { description: 'Forbidden for VIEWER' },
+          '409': { description: 'Audit chain tampering or sequence gap detected' },
         },
       },
     },

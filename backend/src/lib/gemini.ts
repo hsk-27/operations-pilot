@@ -6,6 +6,7 @@ import {
 } from '@google/genai';
 import { env } from '../config/env.js';
 import { AppError } from './errors.js';
+import { logger } from './logger.js';
 
 let cachedClient: GoogleGenAI | null = null;
 
@@ -116,10 +117,11 @@ async function withTimeoutAndRetry<T>(
   if (lastError instanceof AppError) {
     throw lastError;
   }
+  logger.error('Gemini upstream request failed', { err: lastError });
   throw new AppError(
     502,
     'AI_UPSTREAM_ERROR',
-    lastError instanceof Error ? lastError.message : 'Gemini API call failed',
+    'AI provider request failed; please retry later',
   );
 }
 

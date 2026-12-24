@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { OrderStatus } from '@prisma/client';
 
 export const orderItemInputSchema = z.object({
-  productId: z.string().uuid('productId must be a valid UUID'),
+  productId: z.uuid('productId must be a valid UUID'),
   quantity: z.number().int().min(1, 'quantity must be at least 1').max(10_000),
 });
 
@@ -27,7 +27,7 @@ export const idempotencyKeyHeaderSchema = z
 export const listOrdersQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(10),
-  status: z.nativeEnum(OrderStatus).optional(),
+  status: z.enum(OrderStatus).optional(),
 });
 
 export const updateOrderStatusSchema = z.object({

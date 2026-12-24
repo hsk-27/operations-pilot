@@ -1,11 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import { OrderStatus } from '@prisma/client';
 import { canonicalJson, sha256Hex } from '../src/lib/crypto.js';
-import { signAccessToken, signRefreshToken, verifyAccessToken, verifyRefreshToken } from '../src/lib/jwt.js';
+import { parseCookies, parseDurationToMs } from '../src/lib/cookies.js';
+import { redactValue } from '../src/lib/logger.js';
+import {
+  signAccessToken,
+  signRefreshToken,
+  verifyAccessToken,
+  verifyRefreshToken,
+} from '../src/lib/jwt.js';
 import { AppError } from '../src/lib/errors.js';
 import { buildMockExtractionJson } from '../src/services/ai.service.js';
 import { ALLOWED_ORDER_TRANSITIONS } from '../src/services/order.service.js';
 import { extractTextFromUpload } from '../src/services/pdf.service.js';
+import { isAllowedUploadDescriptor } from '../src/middleware/upload.middleware.js';
 import { createRateLimiter } from '../src/middleware/rateLimit.middleware.js';
 import { env } from '../src/config/env.js';
 import type { Request, Response } from 'express';
@@ -16,6 +24,7 @@ import {
   updateOrderStatusSchema,
 } from '../src/validators/order.validator.js';
 import { documentExtractionOutputSchema } from '../src/validators/ai.validator.js';
+import { buildMinimalPdfBuffer } from './helpers.js';
 
 describe('Unit Tests (No Database Required)', () => {
   it('canonicalJson sorts object keys recursively and omits undefined properties', () => {
@@ -26,18 +35,66 @@ describe('Unit Tests (No Database Required)', () => {
     expect(sha256Hex(a)).toBe(sha256Hex(b));
   });
 
-  it('JWT helpers enforce strict separation and unique jti on back-to-back refresh tokens', () => {
+  it('JWT helpers enforce strict separation, issuer/audience, sid, and unique jti', () => {
     const userId = '11111111-1111-4111-8111-111111111111';
-    const access = signAccessToken({ userId, email: 'a@b.com', role: 'ADMIN', tokenVersion: 2 });
-    const refresh1 = signRefreshToken({ userId, tokenVersion: 2 });
-    const refresh2 = signRefreshToken({ userId, tokenVersion: 2 });
+    const sessionId = '22222222-2222-4222-8222-222222222222';
+    const access = signAccessToken({
+      userId,
+      sessionId,
+      email: 'a@b.com',
+      role: 'ADMIN',
+      tokenVersion: 2,
+    });
+    const refresh1 = signRefreshToken({ userId, sessionId, tokenVersion: 2 });
+    const refresh2 = signRefreshToken({ userId, sessionId, tokenVersion: 2 });
 
-    expect(verifyAccessToken(access).role).toBe('ADMIN');
-    expect(verifyRefreshToken(refresh1).sub).toBe(userId);
+    const decodedAccess = verifyAccessToken(access);
+    expect(decodedAccess.role).toBe('ADMIN');
+    expect(decodedAccess.sid).toBe(sessionId);
+
+    const decodedRefresh1 = verifyRefreshToken(refresh1);
+    const decodedRefresh2 = verifyRefreshToken(refresh2);
+    expect(decodedRefresh1.sub).toBe(userId);
+    expect(decodedRefresh1.sid).toBe(sessionId);
     expect(refresh1).not.toBe(refresh2);
-    expect(verifyRefreshToken(refresh1).jti).not.toBe(verifyRefreshToken(refresh2).jti);
+    expect(decodedRefresh1.jti).not.toBe(decodedRefresh2.jti);
     expect(() => verifyAccessToken(refresh1)).toThrow(AppError);
     expect(() => verifyRefreshToken(access)).toThrow(AppError);
+  });
+
+  it('cookie parsing and duration helpers handle quoted values and edge cases', () => {
+    const cookies = parseCookies('opspilot_refresh="abc=def=="; opspilot_csrf=tok%2B1; empty=');
+    expect(cookies.get('opspilot_refresh')).toBe('abc=def==');
+    expect(cookies.get('opspilot_csrf')).toBe('tok+1');
+    expect(cookies.get('empty')).toBe('');
+    expect(parseDurationToMs('15m')).toBe(900_000);
+    expect(parseDurationToMs('7d')).toBe(604_800_000);
+  });
+
+  it('logger redacts nested sensitive fields without altering safe fields', () => {
+    const redacted = redactValue({
+      email: 'ops@example.com',
+      password: 'plain-password',
+      nested: {
+        refreshToken: 'secret-rt',
+        csrfToken: 'secret-csrf',
+        apiKey: 'AIza-secret',
+        databaseUrl: 'postgresql://u:p@h/db',
+        count: 3,
+      },
+      headers: [{ authorization: 'Bearer abc', safe: 'ok' }],
+    }) as Record<string, unknown>;
+
+    expect(redacted.email).toBe('ops@example.com');
+    expect(redacted.password).toBe('[REDACTED]');
+    expect(redacted.nested).toEqual({
+      refreshToken: '[REDACTED]',
+      csrfToken: '[REDACTED]',
+      apiKey: '[REDACTED]',
+      databaseUrl: '[REDACTED]',
+      count: 3,
+    });
+    expect(redacted.headers).toEqual([{ authorization: '[REDACTED]', safe: 'ok' }]);
   });
 
   it('buildMockExtractionJson extracts 3-part SKUs and ignores Subtotal in favor of Total Amount', () => {
@@ -65,13 +122,21 @@ describe('Unit Tests (No Database Required)', () => {
     expect(parsed.flags.some((f) => f.startsWith('TOTAL_MISMATCH:'))).toBe(true);
   });
 
-  it('buildMockExtractionJson flags inferred invoice numbers when missing', () => {
-    const raw = buildMockExtractionJson(
-      'Vendor: Generic Parts\nPurchase Order for replacement stock\nSKU-01 Qty: 1 $50.00\nTotal: $50.00',
-    );
+  it('buildMockExtractionJson never fabricates missing vendor, invoice number, items, or totals', () => {
+    const raw = buildMockExtractionJson('Random unstructured memo with no invoice fields at all.');
     const parsed = documentExtractionOutputSchema.parse(JSON.parse(raw));
-    expect(parsed.invoiceNumber).toBe('MOCK-INV-1001');
-    expect(parsed.flags).toContain('INVOICE_NUMBER_INFERRED');
+    expect(parsed.vendor).toBeNull();
+    expect(parsed.invoiceNumber).toBeNull();
+    expect(parsed.lineItems).toEqual([]);
+    expect(parsed.totalAmount).toBeNull();
+    expect(parsed.flags).toEqual(
+      expect.arrayContaining([
+        'VENDOR_MISSING',
+        'INVOICE_NUMBER_MISSING',
+        'NO_LINE_ITEMS_FOUND',
+        'TOTAL_AMOUNT_MISSING',
+      ]),
+    );
   });
 
   it('Zod validators enforce domain invariants cleanly', () => {
@@ -114,7 +179,16 @@ describe('Unit Tests (No Database Required)', () => {
     expect(ALLOWED_ORDER_TRANSITIONS[OrderStatus.CANCELLED]).toEqual([]);
   });
 
-  it('extractTextFromUpload rejects spoofed PDFs missing %PDF- header and short text files', async () => {
+  it('isAllowedUploadDescriptor enforces strict extension-to-MIME pairing', () => {
+    expect(isAllowedUploadDescriptor('invoice.pdf', 'application/pdf')).toBe(true);
+    expect(isAllowedUploadDescriptor('po.txt', 'text/plain; charset=utf-8')).toBe(true);
+    expect(isAllowedUploadDescriptor('invoice.pdf', 'image/png')).toBe(false);
+    expect(isAllowedUploadDescriptor('invoice.txt', 'application/pdf')).toBe(false);
+    expect(isAllowedUploadDescriptor('payload.exe', 'application/pdf')).toBe(false);
+    expect(isAllowedUploadDescriptor('no-extension', 'text/plain')).toBe(true);
+  });
+
+  it('extractTextFromUpload validates PDF magic bytes, UTF-8 text, null bytes, and valid PDF text', async () => {
     const fakePdf = {
       originalname: 'not-really.pdf',
       mimetype: 'application/pdf',
@@ -123,6 +197,26 @@ describe('Unit Tests (No Database Required)', () => {
     await expect(extractTextFromUpload(fakePdf)).rejects.toMatchObject({
       statusCode: 400,
       code: 'BAD_REQUEST',
+    });
+
+    const binaryTxt = {
+      originalname: 'binary.txt',
+      mimetype: 'text/plain',
+      buffer: Buffer.from([0x61, 0x00, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6a]),
+    } as Express.Multer.File;
+    await expect(extractTextFromUpload(binaryTxt)).rejects.toMatchObject({
+      statusCode: 400,
+      message: expect.stringContaining('null bytes'),
+    });
+
+    const invalidUtf8 = {
+      originalname: 'bad-utf8.txt',
+      mimetype: 'text/plain',
+      buffer: Buffer.from([0xff, 0xfe, 0xfd, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68]),
+    } as Express.Multer.File;
+    await expect(extractTextFromUpload(invalidUtf8)).rejects.toMatchObject({
+      statusCode: 400,
+      message: expect.stringContaining('UTF-8'),
     });
 
     const tinyTxt = {
@@ -134,6 +228,27 @@ describe('Unit Tests (No Database Required)', () => {
       statusCode: 400,
       code: 'BAD_REQUEST',
     });
+
+    const emptyTxt = {
+      originalname: 'empty.txt',
+      mimetype: 'text/plain',
+      buffer: Buffer.alloc(0),
+    } as Express.Multer.File;
+    await expect(extractTextFromUpload(emptyTxt)).rejects.toMatchObject({
+      statusCode: 400,
+      message: expect.stringContaining('empty'),
+    });
+
+    const validPdf = {
+      originalname: '../../path/inv.pdf',
+      mimetype: 'application/pdf',
+      buffer: buildMinimalPdfBuffer('Vendor: Acme Parts Invoice #: INV-9001'),
+    } as Express.Multer.File;
+    const extracted = await extractTextFromUpload(validPdf);
+    expect(extracted.fileName).toBe('inv.pdf');
+    expect(extracted.mimeType).toBe('application/pdf');
+    expect(extracted.text).toContain('INV-9001');
+    expect(extracted.truncated).toBe(false);
   });
 
   it('createRateLimiter enforces sliding window limit outside NODE_ENV=test', () => {

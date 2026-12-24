@@ -9,10 +9,12 @@ import {
 } from 'react';
 import {
   apiFetch,
-  clearTokens,
-  getStoredTokens,
+  clearAuthTokens,
+  readCsrfToken,
+  setAuthTokens,
   setSessionExpiredHandler,
-  storeTokens,
+  subscribeAuthBroadcast,
+  tryRefreshAccessToken,
 } from '../lib/api';
 import type { AuthResponse, Role, User } from '../types/api';
 
@@ -22,6 +24,7 @@ interface AuthContextValue {
   login: (email: string, password: string) => Promise<void>;
   register: (name: string, email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
+  logoutAll: () => Promise<void>;
   hasRole: (...roles: Role[]) => boolean;
 }
 
@@ -39,40 +42,43 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setSessionExpiredHandler(handleSessionExpired);
   }, [handleSessionExpired]);
 
-  // Keep auth state synchronized across browser tabs on logout or account switch.
+  // Coordinate refreshed tokens and sign-out across browser tabs via BroadcastChannel.
   useEffect(() => {
-    function handleStorage(event: StorageEvent) {
-      if (event.key !== 'opspilot.accessToken' || event.newValue === event.oldValue) {
-        return;
-      }
-      if (event.newValue === null) {
+    return subscribeAuthBroadcast((message) => {
+      if (message.type === 'signed_out') {
+        clearAuthTokens(false);
         setUser(null);
-        return;
+      } else if (message.type === 'token_refreshed') {
+        setAuthTokens(message.accessToken, message.csrfToken, false);
+        void apiFetch<{ user: User }>('/api/auth/me', { skipAuthRefresh: true })
+          .then((res) => setUser(res.user))
+          .catch(() => {
+            clearAuthTokens(false);
+            setUser(null);
+          });
       }
-      void apiFetch<{ user: User }>('/api/auth/me')
-        .then((res) => setUser(res.user))
-        .catch(() => {
-          clearTokens();
-          setUser(null);
-        });
-    }
-    window.addEventListener('storage', handleStorage);
-    return () => window.removeEventListener('storage', handleStorage);
+    });
   }, []);
 
   useEffect(() => {
     let active = true;
     async function hydrate() {
-      const { accessToken, refreshToken } = getStoredTokens();
-      if (!accessToken && !refreshToken) {
+      // Avoid noisy 401/403 refresh calls on first visit when no CSRF cookie exists.
+      if (!readCsrfToken()) {
         if (active) setLoading(false);
         return;
       }
+
       try {
-        const res = await apiFetch<{ user: User }>('/api/auth/me');
+        const refreshed = await tryRefreshAccessToken();
+        if (!refreshed) {
+          if (active) setUser(null);
+          return;
+        }
+        const res = await apiFetch<{ user: User }>('/api/auth/me', { skipAuthRefresh: true });
         if (active) setUser(res.user);
       } catch {
-        clearTokens();
+        clearAuthTokens(false);
         if (active) setUser(null);
       } finally {
         if (active) setLoading(false);
@@ -90,7 +96,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       body: JSON.stringify({ email, password }),
       skipAuthRefresh: true,
     });
-    storeTokens(res.accessToken, res.refreshToken);
+    setAuthTokens(res.accessToken, res.csrfToken);
     setUser(res.user);
   }, []);
 
@@ -100,17 +106,36 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       body: JSON.stringify({ name, email, password }),
       skipAuthRefresh: true,
     });
-    storeTokens(res.accessToken, res.refreshToken);
+    setAuthTokens(res.accessToken, res.csrfToken);
     setUser(res.user);
   }, []);
 
   const logout = useCallback(async () => {
     try {
-      await apiFetch<void>('/api/auth/logout', { method: 'POST', skipAuthRefresh: true });
+      await apiFetch<void>('/api/auth/logout', {
+        method: 'POST',
+        skipAuthRefresh: true,
+        includeCsrf: true,
+      });
     } catch {
-      // Clear local session even if the server token was already revoked.
+      // Clear local auth state even if session was already revoked server-side.
     } finally {
-      clearTokens();
+      clearAuthTokens();
+      setUser(null);
+    }
+  }, []);
+
+  const logoutAll = useCallback(async () => {
+    try {
+      await apiFetch<void>('/api/auth/logout-all', {
+        method: 'POST',
+        skipAuthRefresh: true,
+        includeCsrf: true,
+      });
+    } catch {
+      // Clear local auth state even if session was already revoked server-side.
+    } finally {
+      clearAuthTokens();
       setUser(null);
     }
   }, []);
@@ -121,8 +146,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo<AuthContextValue>(
-    () => ({ user, loading, login, register, logout, hasRole }),
-    [user, loading, login, register, logout, hasRole],
+    () => ({ user, loading, login, register, logout, logoutAll, hasRole }),
+    [user, loading, login, register, logout, logoutAll, hasRole],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

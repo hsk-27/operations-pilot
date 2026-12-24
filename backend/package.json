@@ -12,6 +12,8 @@
     "prisma:migrate": "prisma migrate dev",
     "prisma:deploy": "prisma migrate deploy",
     "seed": "tsx prisma/seed.ts",
+    "audit:verify": "tsx src/scripts/verify-audit.ts",
+    "data:prune": "tsx src/scripts/prune-data.ts",
     "test": "vitest run",
     "test:unit": "vitest run tests/unit.test.ts",
     "test:watch": "vitest"
@@ -28,7 +30,7 @@
     "multer": "^2.0.1",
     "pdf-parse": "^1.1.1",
     "swagger-ui-express": "^5.0.1",
-    "zod": "^3.24.2"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/cors": "^2.8.17",
@@ -43,6 +45,6 @@
     "supertest": "^7.1.0",
     "tsx": "^4.19.4",
     "typescript": "^5.8.3",
-    "vitest": "^3.1.2"
+    "vitest": "^4.1.12"
   }
 }

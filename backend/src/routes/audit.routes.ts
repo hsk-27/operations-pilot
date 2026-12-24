@@ -9,3 +9,4 @@ export const auditRouter = Router();
 
 auditRouter.use(authenticate, requireRoles(Role.ADMIN, Role.OPERATOR));
 auditRouter.get('/', validateQuery(listAuditLogsQuerySchema), auditController.list);
+auditRouter.get('/verify', auditController.verify);

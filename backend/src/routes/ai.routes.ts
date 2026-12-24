@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { aiController } from '../controllers/ai.controller.js';
 import { authenticate } from '../middleware/auth.middleware.js';
+import { createRateLimiter } from '../middleware/rateLimit.middleware.js';
 import { documentUpload } from '../middleware/upload.middleware.js';
 import {
   validateBody,
@@ -15,10 +16,23 @@ import {
 
 export const aiRouter = Router();
 
+const extractRateLimiter = createRateLimiter({
+  windowMs: 60_000,
+  maxRequests: 10,
+  keyPrefix: 'ai-extract',
+});
+
+const assistantRateLimiter = createRateLimiter({
+  windowMs: 60_000,
+  maxRequests: 20,
+  keyPrefix: 'ai-assistant',
+});
+
 aiRouter.use(authenticate);
 
 aiRouter.post(
   '/extract-document',
+  extractRateLimiter,
   documentUpload.single('file'),
   aiController.extractDocument,
 );
@@ -34,6 +48,7 @@ aiRouter.get(
 );
 aiRouter.post(
   '/ops-assistant',
+  assistantRateLimiter,
   validateBody(opsAssistantRequestSchema),
   aiController.opsAssistant,
 );

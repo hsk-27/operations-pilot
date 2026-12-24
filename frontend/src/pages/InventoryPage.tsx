@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { Fragment, useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Copy,
   Plus,
   RefreshCw,
@@ -9,6 +11,7 @@ import {
   ShoppingCart,
   SlidersHorizontal,
   Trash2,
+  X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { ApiError, apiFetch, apiFetchWithHeaders } from '../lib/api';
@@ -58,6 +61,7 @@ export function InventoryPage() {
   const [ordersLoading, setOrdersLoading] = useState(true);
   const [ordersError, setOrdersError] = useState<ErrorState | null>(null);
   const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
+  const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
 
   // Stock adjustment panel
   const [adjustTarget, setAdjustTarget] = useState<Product | null>(null);
@@ -451,10 +455,13 @@ export function InventoryPage() {
             value: summary ? formatCents(summary.totalValueCents) : '—',
           },
         ].map((stat) => (
-          <div key={stat.label} className="rounded-lg border border-slate-200 bg-white px-4 py-3">
-            <div className="text-xs font-medium text-slate-500">{stat.label}</div>
+          <div
+            key={stat.label}
+            className="min-w-0 overflow-hidden rounded-lg border border-slate-200 bg-white px-3 py-3 sm:px-4"
+          >
+            <div className="truncate text-xs font-medium text-slate-500">{stat.label}</div>
             <div
-              className={`mt-1 text-xl font-semibold tabular-nums ${stat.tone ?? 'text-slate-900'}`}
+              className={`mt-1 truncate text-base font-semibold tabular-nums sm:text-xl ${stat.tone ?? 'text-slate-900'}`}
             >
               {stat.value}
             </div>
@@ -547,13 +554,13 @@ export function InventoryPage() {
         </form>
       ) : null}
 
-      <div className="grid gap-6 xl:grid-cols-3">
+      <div className="grid min-w-0 gap-6 xl:grid-cols-3">
         {/* SKU Table (2/3 width on xl) */}
-        <div className="space-y-3 xl:col-span-2">
+        <div className="min-w-0 space-y-3 xl:col-span-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <form
               onSubmit={handleSearchSubmit}
-              className="flex min-w-[220px] flex-1 items-center gap-2"
+              className="flex min-w-0 flex-1 items-center gap-2"
             >
               <div className="relative flex-1">
                 <Search className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-slate-400" />
@@ -562,8 +569,22 @@ export function InventoryPage() {
                   value={searchInput}
                   onChange={(e) => setSearchInput(e.target.value)}
                   placeholder="Search SKU or name..."
-                  className="w-full rounded-md border border-slate-300 bg-white py-1.5 pl-8 pr-3 text-sm text-slate-900 outline-none focus:border-slate-900"
+                  className="w-full rounded-md border border-slate-300 bg-white py-1.5 pl-8 pr-8 text-sm text-slate-900 outline-none focus:border-slate-900"
                 />
+                {searchInput || searchQuery ? (
+                  <button
+                    type="button"
+                    aria-label="Clear search"
+                    onClick={() => {
+                      setSearchInput('');
+                      setSearchQuery('');
+                      setPage(1);
+                    }}
+                    className="absolute right-2 top-2 rounded p-0.5 text-slate-400 hover:text-slate-700"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                ) : null}
               </div>
               <button
                 type="submit"
@@ -655,10 +676,19 @@ export function InventoryPage() {
                             <button
                               type="button"
                               onClick={() => addToCart(product)}
-                              className="inline-flex items-center gap-1 rounded bg-slate-900 px-2 py-1 text-xs font-medium text-white hover:bg-slate-800"
+                              title={
+                                product.stock === 0
+                                  ? 'Out of stock — checkout will return 409 INSUFFICIENT_STOCK'
+                                  : 'Add to checkout cart'
+                              }
+                              className={`inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium ${
+                                product.stock === 0
+                                  ? 'border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                                  : 'bg-slate-900 text-white hover:bg-slate-800'
+                              }`}
                             >
                               <Plus className="h-3 w-3" />
-                              Add
+                              {product.stock === 0 ? 'Add (0)' : 'Add'}
                             </button>
                           </div>
                         </td>
@@ -769,7 +799,7 @@ export function InventoryPage() {
         {/* Multi-SKU Checkout Card (1/3 width on xl) */}
         <form
           onSubmit={(e) => void handleCheckout(e)}
-          className="flex h-fit flex-col rounded-lg border border-slate-200 bg-white p-4"
+          className="flex h-fit min-w-0 flex-col rounded-lg border border-slate-200 bg-white p-4"
         >
           <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
             <ShoppingCart className="h-4 w-4 text-slate-700" />
@@ -850,10 +880,13 @@ export function InventoryPage() {
                 {cart.map((item) => {
                   const product = cartProductsById.get(item.productId);
                   const lineTotal = product ? product.unitPriceCents * item.quantity : 0;
+                  const exceedsStock = product ? item.quantity > product.stock : false;
                   return (
                     <div
                       key={item.productId}
-                      className="flex items-center justify-between gap-2 rounded-md border border-slate-200 px-2.5 py-2"
+                      className={`flex items-center justify-between gap-2 rounded-md border px-2.5 py-2 ${
+                        exceedsStock ? 'border-amber-300 bg-amber-50/70' : 'border-slate-200'
+                      }`}
                     >
                       <div className="min-w-0 flex-1">
                         <div className="truncate font-mono text-xs font-semibold text-slate-900">
@@ -864,6 +897,11 @@ export function InventoryPage() {
                             ? `${formatCents(product.unitPriceCents)} · ${product.stock} avail · ${formatCents(lineTotal)}`
                             : ''}
                         </div>
+                        {exceedsStock && product ? (
+                          <div className="mt-0.5 text-[11px] font-medium text-amber-800">
+                            Exceeds stock ({product.stock} avail) — server will return 409
+                          </div>
+                        ) : null}
                       </div>
                       <input
                         type="number"
@@ -993,6 +1031,7 @@ export function InventoryPage() {
               <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
                 <thead className="bg-slate-50 font-semibold uppercase tracking-wide text-slate-500">
                   <tr>
+                    <th className="w-8 px-2 py-2.5" aria-label="Details" />
                     <th className="px-4 py-2.5">Order #</th>
                     <th className="px-4 py-2.5">Requested By</th>
                     <th className="px-4 py-2.5">Items</th>
@@ -1007,56 +1046,125 @@ export function InventoryPage() {
                     const canFulfill = order.status === 'CONFIRMED';
                     const canCancel = order.status === 'PENDING' || order.status === 'CONFIRMED';
                     const isUpdating = updatingOrderId === order.id;
+                    const isExpanded = expandedOrderId === order.id;
 
                     return (
-                      <tr key={order.id} className="hover:bg-slate-50/70">
-                        <td className="px-4 py-2.5 font-mono font-semibold text-slate-900">
-                          {order.orderNumber}
-                        </td>
-                        <td className="px-4 py-2.5 text-slate-600">{order.user.email}</td>
-                        <td className="px-4 py-2.5 font-mono text-slate-700">
-                          {order.items.map((i) => `${i.skuSnapshot} ×${i.quantity}`).join(', ')}
-                        </td>
-                        <td className="px-4 py-2.5">
-                          <OrderStatusBadge status={order.status} />
-                        </td>
-                        <td className="px-4 py-2.5 text-right font-mono font-semibold tabular-nums text-slate-900">
-                          {formatCents(order.totalCents)}
-                        </td>
-                        <td className="whitespace-nowrap px-4 py-2.5 text-slate-500">
-                          {formatDateTime(order.createdAt)}
-                        </td>
-                        {canManage ? (
-                          <td className="whitespace-nowrap px-4 py-2.5 text-right">
-                            {canFulfill || canCancel ? (
-                              <div className="inline-flex items-center gap-1.5">
-                                {canFulfill ? (
-                                  <button
-                                    type="button"
-                                    disabled={isUpdating}
-                                    onClick={() => void handleOrderStatusChange(order, 'FULFILLED')}
-                                    className="rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
-                                  >
-                                    Fulfill
-                                  </button>
-                                ) : null}
-                                {canCancel ? (
-                                  <button
-                                    type="button"
-                                    disabled={isUpdating}
-                                    onClick={() => void handleOrderStatusChange(order, 'CANCELLED')}
-                                    className="rounded border border-red-200 bg-red-50 px-2 py-0.5 text-[11px] font-medium text-red-700 hover:bg-red-100 disabled:opacity-50"
-                                  >
-                                    Cancel
-                                  </button>
-                                ) : null}
-                              </div>
-                            ) : (
-                              <span className="text-[11px] text-slate-400">Final</span>
-                            )}
+                      <Fragment key={order.id}>
+                        <tr className="hover:bg-slate-50/70">
+                          <td className="px-2 py-2.5">
+                            <button
+                              type="button"
+                              aria-expanded={isExpanded}
+                              aria-label={isExpanded ? 'Collapse order details' : 'Expand order details'}
+                              onClick={() => setExpandedOrderId(isExpanded ? null : order.id)}
+                              className="rounded p-0.5 text-slate-500 hover:bg-slate-200 hover:text-slate-900"
+                            >
+                              {isExpanded ? (
+                                <ChevronDown className="h-3.5 w-3.5" />
+                              ) : (
+                                <ChevronRight className="h-3.5 w-3.5" />
+                              )}
+                            </button>
                           </td>
+                          <td className="px-4 py-2.5 font-mono font-semibold text-slate-900">
+                            {order.orderNumber}
+                          </td>
+                          <td className="px-4 py-2.5 text-slate-600">{order.user.email}</td>
+                          <td className="px-4 py-2.5 font-mono text-slate-700">
+                            {order.items.map((i) => `${i.skuSnapshot} ×${i.quantity}`).join(', ')}
+                          </td>
+                          <td className="px-4 py-2.5">
+                            <OrderStatusBadge status={order.status} />
+                          </td>
+                          <td className="px-4 py-2.5 text-right font-mono font-semibold tabular-nums text-slate-900">
+                            {formatCents(order.totalCents)}
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-2.5 text-slate-500">
+                            {formatDateTime(order.createdAt)}
+                          </td>
+                          {canManage ? (
+                            <td className="whitespace-nowrap px-4 py-2.5 text-right">
+                              {canFulfill || canCancel ? (
+                                <div className="inline-flex items-center gap-1.5">
+                                  {canFulfill ? (
+                                    <button
+                                      type="button"
+                                      disabled={isUpdating}
+                                      onClick={() => void handleOrderStatusChange(order, 'FULFILLED')}
+                                      className="rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
+                                    >
+                                      Fulfill
+                                    </button>
+                                  ) : null}
+                                  {canCancel ? (
+                                    <button
+                                      type="button"
+                                      disabled={isUpdating}
+                                      onClick={() => void handleOrderStatusChange(order, 'CANCELLED')}
+                                      className="rounded border border-red-200 bg-red-50 px-2 py-0.5 text-[11px] font-medium text-red-700 hover:bg-red-100 disabled:opacity-50"
+                                    >
+                                      Cancel
+                                    </button>
+                                  ) : null}
+                                </div>
+                              ) : (
+                                <span className="text-[11px] text-slate-400">Final</span>
+                              )}
+                            </td>
+                          ) : null}
+                        </tr>
+                        {isExpanded ? (
+                          <tr key={`${order.id}-detail`} className="bg-slate-50/80">
+                            <td colSpan={canManage ? 8 : 7} className="px-6 py-3">
+                              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+                                <span>
+                                  Requested by <strong>{order.user.name}</strong> ({order.user.role})
+                                </span>
+                                <span className="font-mono text-slate-500">ID: {order.id}</span>
+                              </div>
+                              {order.notes ? (
+                                <p className="mt-1 text-xs text-slate-700">
+                                  <span className="font-medium">Notes:</span> {order.notes}
+                                </p>
+                              ) : null}
+                              <div className="mt-2 overflow-hidden rounded border border-slate-200 bg-white">
+                                <table className="min-w-full divide-y divide-slate-100 text-[11px]">
+                                  <thead className="bg-slate-50 text-left font-semibold text-slate-500">
+                                    <tr>
+                                      <th className="px-3 py-1.5">SKU</th>
+                                      <th className="px-3 py-1.5">Item</th>
+                                      <th className="px-3 py-1.5 text-right">Qty</th>
+                                      <th className="px-3 py-1.5 text-right">Unit Price</th>
+                                      <th className="px-3 py-1.5 text-right">Line Total</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-slate-100">
+                                    {order.items.map((item) => (
+                                      <tr key={item.id}>
+                                        <td className="px-3 py-1.5 font-mono font-semibold text-slate-900">
+                                          {item.skuSnapshot}
+                                        </td>
+                                        <td className="px-3 py-1.5 text-slate-700">
+                                          {item.nameSnapshot}
+                                        </td>
+                                        <td className="px-3 py-1.5 text-right font-mono">
+                                          {item.quantity}
+                                        </td>
+                                        <td className="px-3 py-1.5 text-right font-mono">
+                                          {formatCents(item.unitPriceCents)}
+                                        </td>
+                                        <td className="px-3 py-1.5 text-right font-mono font-medium">
+                                          {formatCents(item.lineTotalCents)}
+                                        </td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                            </td>
+                          </tr>
                         ) : null}
-                      </tr>
+                      </Fragment>
                     );
                   })}
                 </tbody>
