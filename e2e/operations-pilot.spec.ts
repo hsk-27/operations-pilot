@@ -90,7 +90,7 @@ test.describe('OperationsPilot End-to-End', () => {
     await expect(tab2).toHaveURL(/\/login$/);
   });
 
-  test('ADMIN creates SKU, adjusts stock, runs multi-SKU checkout + replay + cancel, and verifies audit chain', async ({
+  test('ADMIN creates SKU, adjusts stock, places and replays order, and verifies audit chain', async ({
     page,
   }) => {
     const uniqueSku = `E2E-${Date.now().toString().slice(-6)}`;
@@ -106,7 +106,7 @@ test.describe('OperationsPilot End-to-End', () => {
     // Search for the newly created SKU and adjust stock +5
     await page.getByPlaceholder(/Search SKU or name/i).fill(uniqueSku);
     await page.getByRole('button', { name: /^Search$/i }).click();
-    await expect(page.getByText(uniqueSku)).toBeVisible();
+    await expect(page.getByText(uniqueSku, { exact: true })).toBeVisible();
 
     await page.getByRole('button', { name: /^Stock$/i }).first().click();
     await page.locator('input[type="number"]').first().fill('5');
