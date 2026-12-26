@@ -75,6 +75,8 @@ describe('Unit Tests (No Database Required)', () => {
     const redacted = redactValue({
       email: 'ops@example.com',
       password: 'plain-password',
+      cookieSecure: true,
+      cookie: 'opspilot_refresh=abc',
       nested: {
         refreshToken: 'secret-rt',
         csrfToken: 'secret-csrf',
@@ -87,6 +89,8 @@ describe('Unit Tests (No Database Required)', () => {
 
     expect(redacted.email).toBe('ops@example.com');
     expect(redacted.password).toBe('[REDACTED]');
+    expect(redacted.cookieSecure).toBe(true);
+    expect(redacted.cookie).toBe('[REDACTED]');
     expect(redacted.nested).toEqual({
       refreshToken: '[REDACTED]',
       csrfToken: '[REDACTED]',

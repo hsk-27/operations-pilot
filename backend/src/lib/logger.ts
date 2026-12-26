@@ -1,5 +1,5 @@
 const SENSITIVE_KEY_PATTERN =
-  /password|secret|token|authorization|cookie|api[-_]?key|database[-_]?url|dsn|csrf|credential/i;
+  /password|secret|token|authorization|cookie(?!Secure$|SameSite$)|api[-_]?key|database[-_]?url|dsn|csrf|credential/i;
 
 function redactValue(value: unknown, depth = 0): unknown {
   if (depth > 6) {

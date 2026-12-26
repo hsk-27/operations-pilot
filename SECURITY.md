@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-OperationsPilot is a single-branch portfolio/reference application maintained on `main`. Security fixes are applied directly to `main`.
+OperationsPilot is maintained on the `main` branch. Security fixes are applied directly to `main`.
 
 ## Reporting a Vulnerability
 
@@ -19,7 +19,7 @@ If you discover a security issue in this repository:
 
 - **Fail-closed configuration:** Production startup rejects missing secrets, weak secrets, reused secrets, known development placeholder values, and wildcard CORS origins.
 - **Session & token model:** Short-lived JWT access tokens held in React memory only (never `localStorage` or `sessionStorage`) paired with rotating, hashed, server-tracked refresh tokens stored in `HttpOnly`, `SameSite=Lax` (and `Secure` in production) cookies.
-- **CSRF defense:** Cookie-authenticated endpoints (`/api/auth/refresh`, `/api/auth/logout`) enforce both strict `Origin` allowlist checks and a double-submit CSRF cookie/header check (`opspilot_csrf` ↔ `X-CSRF-Token`).
+- **CSRF defense:** Cookie-authenticated endpoints (`/api/auth/refresh`, `/api/auth/logout`, `/api/auth/logout-all`) enforce both strict `Origin` allowlist checks and a double-submit CSRF cookie/header check (`opspilot_csrf` ↔ `X-CSRF-Token`).
 - **Authorization:** Every protected endpoint enforces RBAC and record-ownership checks server-side using the live database role and `tokenVersion`.
 - **Transactional integrity:** Order checkout, cancellation, and stock adjustment execute inside PostgreSQL transactions with deterministic row locking and DB-level `CHECK` constraints.
 - **Audit trail:** Security- and business-relevant events append to a SHA-256 hash-chained `AuditLog` protected by a PostgreSQL trigger blocking normal `UPDATE`/`DELETE` operations. See `docs/THREAT_MODEL.md` for honest limits (e.g., DB superusers can disable triggers).

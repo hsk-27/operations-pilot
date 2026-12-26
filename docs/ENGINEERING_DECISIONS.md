@@ -22,8 +22,8 @@ Key architectural, security, and database trade-offs made in OperationsPilot, fr
 - **Decision:** Single PostgreSQL transaction per mutation acquiring locks strictly in order: idempotency advisory lock (`createOrder`) -> `Order FOR UPDATE` (`updateStatus`) -> `Product ORDER BY sku ASC FOR UPDATE` -> audit advisory lock (`91827364501`). Monetary totals are always computed server-side from authoritative `Product.unitPriceCents`.
 - **Trade-off:** Serializes overlapping mutations on the same SKU or audit tip slightly, which is well within throughput needs for a single PostgreSQL 16 operations platform.
 
-## 5. Hash-Chained, Trigger-Guarded `AuditLog` (With Honest Limits)
-- **Problem:** README previously called `AuditLog` "immutable" without database enforcement or tamper evidence.
+## 5. Hash-Chained, Trigger-Guarded `AuditLog`
+- **Problem:** Application-only append-only conventions cannot detect or prevent direct row mutations.
 - **Decision:** Add contiguous `sequenceNumber`, `prevHash`, and canonical SHA-256 `eventHash` serialized by `pg_advisory_xact_lock`, plus a `BEFORE UPDATE OR DELETE` trigger raising `ERRCODE 55000`. Provide `GET /api/audit-logs/verify` and `npm --workspace=backend run audit:verify`.
 - **Trade-off & honesty:** A PostgreSQL superuser/owner can still disable triggers or `TRUNCATE` the table. This provides tamper **evidence** and blocks normal application mutations, not absolute immutability against host compromise.
 
@@ -47,4 +47,4 @@ Key architectural, security, and database trade-offs made in OperationsPilot, fr
 
 ## 10. Dependency Upgrade Restraint (`vitest` 4.x vs `prisma` 6.x)
 - **Problem:** Baseline `npm audit` showed 2 critical + 1 moderate dev advisories (`vitest`/`tinypool`/`@vitest/mocker`) and 4 high CLI-only advisories (`prisma@6.16.2 -> @prisma/config -> deepmerge-ts, effect`).
-- **Decision:** Upgrade `vitest` to `4.1.12` (eliminating all critical and moderate advisories). Keep `prisma@6.16.2` pinned rather than forcing a breaking major upgrade to `prisma@8.0.0-rc.46`, and document the CLI-only risk transparently.
+- **Decision:** Upgrade `vitest` to `4.1.12` (eliminating all critical and moderate advisories). Keep `prisma@6.16.2` pinned rather than adopting the breaking `prisma@8.0.0-rc.46` release candidate, and document the CLI-only risk.

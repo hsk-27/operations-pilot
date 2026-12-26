@@ -17,7 +17,7 @@ This document describes what OperationsPilot stores in PostgreSQL, why it is sto
 ## Sensitive Data Exclusions
 
 - **Never stored in `AuditLog` or application logs:** plaintext passwords, bcrypt hashes, access JWTs, refresh JWTs, CSRF tokens, `GEMINI_API_KEY`, `DATABASE_URL`, `Authorization` headers, `Cookie` headers.
-- Both `backend/src/lib/logger.ts` (`redactValue`) and `backend/src/repositories/audit.repository.ts` recursively replace keys matching `/password|secret|token|authorization|cookie|api[-_]?key|database[-_]?url|dsn|csrf|credential/i` with `[REDACTED]`.
+- Both `backend/src/lib/logger.ts` (`redactValue`) and `backend/src/repositories/audit.repository.ts` recursively replace keys matching `/password|secret|token|authorization|cookie(?!Secure$|SameSite$)|api[-_]?key|database[-_]?url|dsn|csrf|credential/i` with `[REDACTED]`.
 - Uploaded document text is **not** copied into `AuditLog.metadata` — only summary fields (`vendor`, `invoiceNumber`, `lineItemCount`, `totalAmount`, `flagCount`, `isMock`).
 
 ## Operational Pruning Job
