@@ -11,7 +11,7 @@ export default defineConfig({
   expect: {
     timeout: 10_000,
   },
-  reporter: [['list']],
+  reporter: process.env.CI ? [['list'], ['github']] : [['list']],
   use: {
     baseURL,
     trace: 'retain-on-failure',
